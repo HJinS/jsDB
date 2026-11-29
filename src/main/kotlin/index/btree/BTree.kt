@@ -6,6 +6,7 @@ import exception.catchCode
 import index.btree.node.InternalNode
 import index.btree.node.LeafNode
 import index.btree.node.Node
+import index.data.NodeSplitData
 import index.data.SearchPosition
 import index.serializer.PageIDSerializer
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -56,9 +57,6 @@ class BTree(
 ) {
     companion object {
         private val pageIDSerializer: PageIDSerializer = PageIDSerializer()
-
-        /** Attempts [insert] makes when a split keeps finding its right neighbour busy (#84). */
-        private const val RETRY_LIMIT = 2000
     }
 
     /**
@@ -67,9 +65,8 @@ class BTree(
      * - Insert the key and value.
      * - Split the node at overflow.
      *
-     * A split never waits for the leaf's right neighbour (#84): if it's latched by someone else, every lock is
-     * released and the whole insert starts over, up to [RETRY_LIMIT] attempts - no real contention lasts that long,
-     * so running out throws [ErrorCode.SIBLING_LOCK_RETRY_EXHAUSTED] (likely a leaked latch or pin).
+     * A split never waits for the leaf's right neighbour while holding other pages (#84): if it's latched by someone
+     * else, every lock is released, the insert waits until that page is free, and starts over (#88).
      *
      * @param key Already-serialized key bytes (the caller — [database.Table] via an `IndexHandle`'s
      *   `keySerializer` — owns domain <-> byte conversion; this class is byte-only).
@@ -77,22 +74,30 @@ class BTree(
      * @see split
      */
     fun insert(key: ByteArray, value: ByteArray) {
-        repeat(RETRY_LIMIT) {
+        while (true) {
             try {
                 insertOnce(key, value)
                 return
-            } catch (_: SiblingBusyException) {
-                // Every lock is released by now; let whoever holds the sibling (a Cursor) move on.
-                Thread.yield()
+            } catch (busy: SiblingBusyException) {
+                waitUntilFree(busy.pageId)
             }
         }
-        throw IndexException(
-            ErrorCode.SIBLING_LOCK_RETRY_EXHAUSTED,
-            EngineErrorDetail(
-                reason = "Gave up after $RETRY_LIMIT attempts: a sibling leaf stayed latched. " +
-                    "IndexName: $name TargetTableName: $targetTable",
-            ),
-        )
+    }
+
+    /**
+     * Blocks until whoever latched [pageId] lets go, then lets go too - only safe because the caller holds nothing
+     * (#88): a waiting thread that holds no latch can't be part of a deadlock. The page itself isn't used: the caller
+     * starts over from the root, since the tree may have changed in the meantime.
+     *
+     * A Cursor keeps its leaf latched between `step()` calls, so this can last as long as the reader takes - which is
+     * why it waits instead of spinning against a retry limit.
+     */
+    private fun waitUntilFree(pageId: Long) {
+        // The page may have been freed (merged away) meanwhile: then there's nothing left to wait for. Freed pages keep
+        // their node type for now, so this only matters once #90 marks them EMPTY.
+        catchCode(ErrorCode.INVALID_PAGE_TYPE, onCaught = { }) {
+            storageManager.fetchPage(pageId, LockMode.WRITE).close()
+        }
     }
 
     /** One attempt at [insert], on fresh locks; throws [SiblingBusyException] if a split has to give up. */
@@ -255,8 +260,9 @@ class BTree(
                         }
                     }
                 }
-            } catch (_: SiblingBusyException) {
+            } catch (busy: SiblingBusyException) {
                 traceNode.clear()
+                waitUntilFree(busy.pageId)
                 insert(newKey, newValue)
                 return
             }
@@ -495,6 +501,7 @@ class BTree(
             // No sibling could be used (busy, #84): nothing changed in the parent, so stop here and leave this node
             // underflowed - still a valid tree, and the next delete that lands here tries again.
             var gaveUp = false
+            var skippedBusySibling = false
 
             currentLock.asWriteView { currentBuffer ->
                 val currentPage = SlottedPage(indexConfig, currentPageId, currentBuffer)
@@ -516,8 +523,10 @@ class BTree(
                         for (siblingId in siblingPageIds) {
                             if (siblingId != null && !isDone) {
                                 // Never wait for a sibling while holding this node (#84): a busy one is one we don't have.
-                                val siblingLock =
-                                    storageManager.tryFetchPage(siblingId, lockManager.lockMode) ?: continue
+                                val siblingLock = storageManager.tryFetchPage(siblingId, lockManager.lockMode) ?: run {
+                                    skippedBusySibling = true
+                                    continue
+                                }
                                 lockManager.push(siblingLock)
                                 siblingLocks.add(siblingLock)
                                 siblingLock.asWriteView { siblingBuffer ->
@@ -558,7 +567,10 @@ class BTree(
                                         val newRightLock =
                                             if (siblingNode.isLeaf && newRightPageId != INVALID_PAGE_ID) {
                                                 storageManager.tryFetchPage(newRightPageId, lockManager.lockMode)
-                                                    ?: continue@siblings
+                                                    ?: run {
+                                                        skippedBusySibling = true
+                                                        continue@siblings
+                                                    }
                                             } else {
                                                 null
                                             }
@@ -590,7 +602,9 @@ class BTree(
                                 }
                             }
                         }
-                        if (!isDone && !isMerged) gaveUp = true
+                        // Only a busy sibling stops here. With no sibling at all (the parent has a single child), the
+                        // parent is what needs rebalancing, so carry on up (#88).
+                        if (!isDone && !isMerged && skippedBusySibling) gaveUp = true
                     }
                 }
             }
@@ -695,11 +709,12 @@ class BTree(
                                     null
                                 } else {
                                     storageManager.tryFetchPage(oldSiblingPageId, lockManager.lockMode)
-                                        ?: throw SiblingBusyException()
+                                        ?: throw SiblingBusyException(oldSiblingPageId)
                                 }
-                            val nodeSplitData = node.split()
+                            val nodeSplitData: NodeSplitData
                             val newLock =
                                 try {
+                                    nodeSplitData = node.split()
                                     storageManager.newPage(PageType.LEAF_NODE, lockManager.lockMode)
                                 } catch (e: Exception) {
                                     oldSiblingLock?.close() // not pushed yet, so nothing else would release it
@@ -1081,10 +1096,11 @@ class BTree(
  * A split gave up because the leaf's right neighbour is latched by someone else (#84) - typically a backward
  * [Cursor] that holds it while waiting for the leaf being split. Thrown before anything is changed; on its way out
  * `checkOverflowAndSplitFirst` releases every lock, so by the time [BTree.insert] catches it the operation can simply
- * start over. Never leaves [BTree]: once [BTree.insert] runs out of attempts it throws
- * [ErrorCode.SIBLING_LOCK_RETRY_EXHAUSTED] instead, since a real failure must not look retryable.
+ * start over. Never leaves [BTree].
+ *
+ * @property pageId The busy page: the catcher waits for it to be free before starting over (#88).
  */
-private class SiblingBusyException : RuntimeException("sibling leaf is busy; retry the operation") {
+private class SiblingBusyException(val pageId: Long) : RuntimeException("sibling leaf is busy; retry the operation") {
     // Thrown and caught on every contended split; the stack trace would never be looked at.
     override fun fillInStackTrace(): Throwable = this
 }

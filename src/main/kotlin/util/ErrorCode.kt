@@ -84,9 +84,6 @@ enum class ErrorCode(val sqlState: String) {
     INVALID_TRACE_OBJECT("XX000"),
     LEAF_NODE_NOT_FOUND("XX000"),
 
-    /** A write kept finding a sibling leaf latched by someone else and gave up retrying (#84) - no real contention lasts that long, so this points at a leaked latch or pin. */
-    SIBLING_LOCK_RETRY_EXHAUSTED("XX000"),
-
     // --- storageEngine: disk/memory-level invariant violations ---
     INVALID_READ_OFFSET("XX000"),
     FILE_CORRUPTED("XX000"),
