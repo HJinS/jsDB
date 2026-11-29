@@ -50,6 +50,12 @@ Kotlin 2.4 · JDK 25 · Gradle 9 · Kotest / MockK / JUnit5 · Kover · Log4j2
 ```bash
 ./gradlew test               # Kotest + MockK 기반 단위 테스트
 ./gradlew koverHtmlReport     # 커버리지 리포트 (build/reports/kover)
+./gradlew check              # 테스트 + 린트(ktlint, detekt)
+./gradlew ktlintFormat       # 포맷 자동 수정
 ```
+
+린트 규칙은 에디터가 아니라 프로젝트 파일에 있습니다.
+- **ktlint (포맷)**: [`.editorconfig`](./.editorconfig). `intellij_idea` 스타일, 최대 줄 길이 120, 여러 줄 목록의 trailing comma, 와일드카드 import 금지.
+- **detekt (코드 품질)**: [`config/detekt/detekt.yml`](./config/detekt/detekt.yml)에 기본 규칙과 다른 점만 둡니다. 기존 위반은 [`config/detekt/baseline.xml`](./config/detekt/baseline.xml)에 기록돼 있어 새 위반만 빌드를 막습니다. 리팩터링으로 고친 위반은 `./gradlew detektBaseline`으로 baseline에서 빼 주세요.
 
 SQL을 실제로 파싱·실행하는 엔드투엔드 경로는 아직 없고, `Main.kt`는 placeholder 상태입니다.
