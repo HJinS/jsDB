@@ -44,6 +44,20 @@ class StorageManager(
      * type check doesn't leak the lock/pin (issue #58).
      */
     fun fetchPage(pageId: Long, lockMode: LockMode): PageLock {
+        requireValidPageId(pageId)
+        return verifyNodePage(pageId, bufferPoolManager.fetchPage(pageId, lockMode))
+    }
+
+    /**
+     * [fetchPage] through [BufferPoolManager.tryFetchPage]: null when another thread holds the page's latch in a
+     * conflicting mode (#84), otherwise the same checks as [fetchPage].
+     */
+    fun tryFetchPage(pageId: Long, lockMode: LockMode): PageLock? {
+        requireValidPageId(pageId)
+        return bufferPoolManager.tryFetchPage(pageId, lockMode)?.let { verifyNodePage(pageId, it) }
+    }
+
+    private fun requireValidPageId(pageId: Long) {
         if (pageId <= 0L)
             throw StorageEngineException(ErrorCode.INVALID_PAGE_ID,
                 EngineErrorDetail(
@@ -51,7 +65,10 @@ class StorageManager(
                     reason = "Attempt to fetch invalid page",
                 )
             )
-        val pageLock = bufferPoolManager.fetchPage(pageId, lockMode)
+    }
+
+    /** Returns [pageLock] if [pageId] is a live B+Tree node page; otherwise closes it and throws. */
+    private fun verifyNodePage(pageId: Long, pageLock: PageLock): PageLock {
         var needToThrow = false
         val pageType = pageLock.asReadView { buffer ->
             val page = SlottedPage(indexConfig, pageId, buffer)
@@ -80,13 +97,7 @@ class StorageManager(
      * 3. deletePage — reclaims the frame.
      */
     fun deletePage(pageId: Long) {
-        if (pageId <= 0L)
-            throw StorageEngineException(ErrorCode.INVALID_PAGE_ID,
-                EngineErrorDetail(
-                    pageId = pageId,
-                    reason = "Attempt to fetch invalid page",
-                )
-            )
+        requireValidPageId(pageId)
         freeSpaceManager.addFreePageID(pageId)
         bufferPoolManager.flushPage(pageId)
         bufferPoolManager.deletePage(pageId)

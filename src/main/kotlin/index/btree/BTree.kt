@@ -56,6 +56,8 @@ class BTree(
 ) {
     companion object {
         private val pageIDSerializer: PageIDSerializer = PageIDSerializer()
+        /** Attempts [insert] makes when a split keeps finding its right neighbour busy (#84). */
+        private const val RETRY_LIMIT = 2000
     }
 
     /**
@@ -63,6 +65,10 @@ class BTree(
      * - Find the place to insert.
      * - Insert the key and value.
      * - Split the node at overflow.
+     *
+     * A split never waits for the leaf's right neighbour (#84): if it's latched by someone else, every lock is
+     * released and the whole insert starts over, up to [RETRY_LIMIT] attempts - no real contention lasts that long,
+     * so running out throws [ErrorCode.SIBLING_LOCK_RETRY_EXHAUSTED] (likely a leaked latch or pin).
      *
      * @param key Already-serialized key bytes (the caller — [database.Table] via an `IndexHandle`'s
      *   `keySerializer` — owns domain <-> byte conversion; this class is byte-only).
@@ -73,39 +79,55 @@ class BTree(
         key: ByteArray,
         value: ByteArray,
     ) {
-        val traceNode: Stack<Triple<Long, Int, PageLock>> = Stack<Triple<Long, Int, PageLock>>()
-        val lockManager = LockManager(LockMode.WRITE)
-
-        if (rootPageId != INVALID_PAGE_ID) {
-            val (leafNodePageId, _, _) =
-                searchLeafNode(
-                    key,
-                    value,
-                    traceNode,
-                    lockManager,
-                    BTreeOptMode.INSERT,
-                )
-            val writeLock = storageManager.fetchPage(leafNodePageId, lockManager.lockMode)
-            lockManager.push(writeLock)
-            writeLock.asWriteView { buffer ->
-                val page = SlottedPage(indexConfig, leafNodePageId, buffer)
-                val node = Node.from(indexConfig, page)
-                checkOverflowAndSplitFirst(node, page, key, value, lockManager, traceNode)
-            }
-            traceNode.clear()
-        } else {
-            val writeLock = storageManager.newPage(PageType.LEAF_NODE, lockManager.lockMode)
-            changeRootPageId(writeLock.pageId)
-            lockManager.push(writeLock)
-
-            writeLock.asWriteView { buffer ->
-                val newPage = SlottedPage(indexConfig, rootPageId, buffer)
-                val newNode = LeafNode(indexConfig, newPage)
-                newNode.insertAt(0, key, value)
+        repeat(RETRY_LIMIT) {
+            try {
+                insertOnce(key, value)
+                return
+            } catch (_: SiblingBusyException) {
+                // Every lock is released by now; let whoever holds the sibling (a Cursor) move on.
+                Thread.yield()
             }
         }
-        lockManager.close()
-        traceNode.clear()
+        throw IndexException(
+            ErrorCode.SIBLING_LOCK_RETRY_EXHAUSTED,
+            EngineErrorDetail(
+                reason = "Gave up after $RETRY_LIMIT attempts: a sibling leaf stayed latched. IndexName: $name TargetTableName: $targetTable",
+            ),
+        )
+    }
+
+    /** One attempt at [insert], on fresh locks; throws [SiblingBusyException] if a split has to give up. */
+    private fun insertOnce(key: ByteArray, value: ByteArray) {
+        val traceNode: Stack<Triple<Long, Int, PageLock>> = Stack<Triple<Long, Int, PageLock>>()
+        LockManager(LockMode.WRITE).use { lockManager ->
+            if (rootPageId != INVALID_PAGE_ID) {
+                val (leafNodePageId, _, _) =
+                    searchLeafNode(
+                        key,
+                        value,
+                        traceNode,
+                        lockManager,
+                        BTreeOptMode.INSERT,
+                    )
+                val writeLock = storageManager.fetchPage(leafNodePageId, lockManager.lockMode)
+                lockManager.push(writeLock)
+                writeLock.asWriteView { buffer ->
+                    val page = SlottedPage(indexConfig, leafNodePageId, buffer)
+                    val node = Node.from(indexConfig, page)
+                    checkOverflowAndSplitFirst(node, page, key, value, lockManager, traceNode)
+                }
+            } else {
+                val writeLock = storageManager.newPage(PageType.LEAF_NODE, lockManager.lockMode)
+                changeRootPageId(writeLock.pageId)
+                lockManager.push(writeLock)
+
+                writeLock.asWriteView { buffer ->
+                    val newPage = SlottedPage(indexConfig, rootPageId, buffer)
+                    val newNode = LeafNode(indexConfig, newPage)
+                    newNode.insertAt(0, key, value)
+                }
+            }
+        }
     }
 
     /**
@@ -207,32 +229,41 @@ class BTree(
                     )
                 )
             }
-            leafLock.asWriteView { buffer ->
-                val page = SlottedPage(indexConfig, leafNodePageId, buffer)
-                val node = Node.from(indexConfig, page)
-                page.deleteData(keyIdx)
-                if (isSameKey) {
-                    checkOverflowAndSplitFirst(node, page, newKey, newValue, lockManager, traceNode)
-                } else {
-                    if (keyIdx == 0 && node.keyCount > 0) {
-                        val newFirstKey = page.getData(0).first
-                        propagateSeparatorUpdate(traceNode, newFirstKey, lockManager)
-                    }
-                    val insertSlot = node.search(newKey).first
-                    if (0 < insertSlot && insertSlot < node.keyCount - 1) {
-                        checkOverflowAndSplitFirst(
-                            node,
-                            page,
-                            newKey,
-                            newValue,
-                            lockManager,
-                            traceNode,
-                        )
+            // Both checkOverflowAndSplitFirst calls below can split, and a split can give up (#84). deleteData has
+            // removed the old entry by then, so re-running update would no longer find the key: finish the way a
+            // key move does instead (see searchAnotherPage below) - every lock is already released.
+            try {
+                leafLock.asWriteView { buffer ->
+                    val page = SlottedPage(indexConfig, leafNodePageId, buffer)
+                    val node = Node.from(indexConfig, page)
+                    page.deleteData(keyIdx)
+                    if (isSameKey) {
+                        checkOverflowAndSplitFirst(node, page, newKey, newValue, lockManager, traceNode)
                     } else {
-                        isUnderflow = checkUnderflow(node, leafNodePageId)
-                        searchAnotherPage = true
+                        if (keyIdx == 0 && node.keyCount > 0) {
+                            val newFirstKey = page.getData(0).first
+                            propagateSeparatorUpdate(traceNode, newFirstKey, lockManager)
+                        }
+                        val insertSlot = node.search(newKey).first
+                        if (0 < insertSlot && insertSlot < node.keyCount - 1) {
+                            checkOverflowAndSplitFirst(
+                                node,
+                                page,
+                                newKey,
+                                newValue,
+                                lockManager,
+                                traceNode,
+                            )
+                        } else {
+                            isUnderflow = checkUnderflow(node, leafNodePageId)
+                            searchAnotherPage = true
+                        }
                     }
                 }
+            } catch (_: SiblingBusyException) {
+                traceNode.clear()
+                insert(newKey, newValue)
+                return
             }
             if (searchAnotherPage) {
                 if (isUnderflow) handleUnderflow(traceNode, lockManager)
@@ -448,6 +479,9 @@ class BTree(
      *     - The right node will be merged into the left node.
      *
      * Should rebalance continuously to the root node.
+     *
+     * Siblings (and a merged leaf's new right neighbour) are only tried, never waited for (#84): a busy one is
+     * treated as absent. If no sibling can be used, rebalancing stops at this level and the node stays underflowed.
      */
     private fun handleUnderflow(
         traceNode: Stack<Triple<Long, Int, PageLock>>,
@@ -472,6 +506,9 @@ class BTree(
                     refetchedLock
                 }
             var isDone = false
+            // No sibling could be used (busy, #84): nothing changed in the parent, so stop here and leave this node
+            // underflowed - still a valid tree, and the next delete that lands here tries again.
+            var gaveUp = false
 
             currentLock.asWriteView { currentBuffer ->
                 val currentPage = SlottedPage(indexConfig, currentPageId, currentBuffer)
@@ -492,7 +529,9 @@ class BTree(
                         val siblingLocks = mutableListOf<PageLock>()
                         for (siblingId in siblingPageIds) {
                             if (siblingId != null && !isDone) {
-                                val siblingLock = storageManager.fetchPage(siblingId, lockManager.lockMode)
+                                // Never wait for a sibling while holding this node (#84): a busy one is one we don't have.
+                                val siblingLock =
+                                    storageManager.tryFetchPage(siblingId, lockManager.lockMode) ?: continue
                                 lockManager.push(siblingLock)
                                 siblingLocks.add(siblingLock)
                                 siblingLock.asWriteView { siblingBuffer ->
@@ -511,7 +550,7 @@ class BTree(
                              * Handle deleting the right node after a merge.
                              * For a leaf node, sibling relinking is also needed.
                              * */
-                            for (siblingLock in siblingLocks) {
+                            siblings@ for (siblingLock in siblingLocks) {
                                 if (!isMerged) {
                                     siblingLock.asWriteView { siblingBuffer ->
                                         val siblingPage =
@@ -521,17 +560,27 @@ class BTree(
                                                 siblingBuffer,
                                             )
                                         val siblingNode = Node.from(indexConfig, siblingPage)
+                                        // A leaf merge deletes the right one of the pair, and the leaf after it has to
+                                        // point back at the survivor (#78). Taken before merge() changes anything, so a
+                                        // busy one (#84) just means trying the other sibling instead.
+                                        val newRightPageId =
+                                            if (siblingNode.pageId == rightSiblingPageId) siblingPage.rightSiblingPageId
+                                            else currentNode.page.rightSiblingPageId
+                                        val newRightLock =
+                                            if (siblingNode.isLeaf && newRightPageId != INVALID_PAGE_ID) {
+                                                storageManager.tryFetchPage(newRightPageId, lockManager.lockMode)
+                                                    ?: continue@siblings
+                                            } else {
+                                                null
+                                            }
+                                        newRightLock?.let { lockManager.push(it) }
                                         val (leftPageId, rightPageId) =
                                             currentNode.merge(siblingNode, parentNode, keyIdx)
                                         // A leaf merge only repoints left.right; the leaf after the deleted one
                                         // still points back at it, so repoint its left link too (#78).
                                         val leftNode =
                                             if (leftPageId == currentLock.pageId) currentNode else siblingNode
-                                        if (leftNode is LeafNode && leftNode.next != INVALID_PAGE_ID) {
-                                            val newRightPageId = leftNode.next
-                                            val newRightLock =
-                                                storageManager.fetchPage(newRightPageId, lockManager.lockMode)
-                                            lockManager.push(newRightLock)
+                                        if (leftNode is LeafNode && newRightLock != null) {
                                             newRightLock.asWriteView { newRightBuffer ->
                                                 val newRightPage =
                                                     SlottedPage(indexConfig, newRightPageId, newRightBuffer)
@@ -549,10 +598,11 @@ class BTree(
                                 }
                             }
                         }
+                        if (!isDone && !isMerged) gaveUp = true
                     }
                 }
             }
-            if (isDone) break
+            if (isDone || gaveUp) break
             currentTrace = traceNode.pop()
             currentPageId = currentTrace.first
             keyIdx = currentTrace.second
@@ -646,19 +696,26 @@ class BTree(
                 val nodeSplitData =
                     when (node) {
                         is LeafNode -> {
+                            // The new leaf goes between node and its old right neighbour, whose left link has to
+                            // move to the new leaf too (#78). Waiting for it while holding node deadlocks with a
+                            // backward Cursor (#84), so it's only tried - before anything changes, so giving up
+                            // leaves nothing to undo.
                             val oldSiblingPageId = node.next
+                            val oldSiblingLock =
+                                if (oldSiblingPageId == INVALID_PAGE_ID) null
+                                else storageManager.tryFetchPage(oldSiblingPageId, lockManager.lockMode)
+                                    ?: throw SiblingBusyException()
                             val nodeSplitData = node.split()
                             val newLock =
-                                storageManager.newPage(PageType.LEAF_NODE, lockManager.lockMode)
+                                try {
+                                    storageManager.newPage(PageType.LEAF_NODE, lockManager.lockMode)
+                                } catch (e: Exception) {
+                                    oldSiblingLock?.close()          // not pushed yet, so nothing else would release it
+                                    throw e
+                                }
                             // Pushed first: checkOverflowAndSplitFirst reads the new leaf's lock at this position.
                             lockManager.push(newLock)
-                            // The new leaf goes between node and its old right neighbour, whose left link has to
-                            // move to the new leaf too (#78).
-                            val oldSiblingLock =
-                                if (oldSiblingPageId == INVALID_PAGE_ID) null else storageManager.fetchPage(
-                                    oldSiblingPageId,
-                                    lockManager.lockMode
-                                ).also { lockManager.push(it) }
+                            oldSiblingLock?.let { lockManager.push(it) }
                             newLock.asWriteView { newBuffer ->
                                 newPageId = newLock.pageId
                                 val newPage = SlottedPage(indexConfig, newPageId, newBuffer)
@@ -1028,4 +1085,16 @@ class BTree(
             viewBuilder.append(" ")
         }
     }
+}
+
+/**
+ * A split gave up because the leaf's right neighbour is latched by someone else (#84) - typically a backward
+ * [Cursor] that holds it while waiting for the leaf being split. Thrown before anything is changed; on its way out
+ * `checkOverflowAndSplitFirst` releases every lock, so by the time [BTree.insert] catches it the operation can simply
+ * start over. Never leaves [BTree]: once [BTree.insert] runs out of attempts it throws
+ * [ErrorCode.SIBLING_LOCK_RETRY_EXHAUSTED] instead, since a real failure must not look retryable.
+ */
+private class SiblingBusyException : RuntimeException("sibling leaf is busy; retry the operation") {
+    // Thrown and caught on every contended split; the stack trace would never be looked at.
+    override fun fillInStackTrace(): Throwable = this
 }
