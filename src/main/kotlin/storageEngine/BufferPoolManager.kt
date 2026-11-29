@@ -65,13 +65,32 @@ class BufferPoolManager(
      * lookup for the same `pageId` (see class doc) may have added its own pin in the meantime, and a
      * hard reset would wipe that out too.
      */
-    fun fetchPage(pageId: Long, lockMode: LockMode): PageLock {
+    fun fetchPage(pageId: Long, lockMode: LockMode): PageLock =
+        checkNotNull(fetch(pageId, lockMode, wait = true)) { "fetch never gives up when it may wait" }
+
+    /**
+     * Like [fetchPage], but never waits for another thread's latch: returns null instead, leaving
+     * the pool exactly as it was (no pin left behind).
+     *
+     * For a B-tree writer reaching a sibling leaf while it already holds other leaves (#84) — waiting
+     * there can deadlock with a [index.btree.Cursor] walking the opposite way.
+     *
+     * - Cached, latch free (or already held by this thread in a compatible mode): locked and returned.
+     * - Cached, latch held by another thread in a conflicting mode: null.
+     * - Not cached: loaded and returned as in [fetchPage] - a freshly taken frame has no other holder.
+     */
+    fun tryFetchPage(pageId: Long, lockMode: LockMode): PageLock? = fetch(pageId, lockMode, wait = false)
+
+    /**
+     * [fetchPage] and [tryFetchPage]. The only place either can wait for another thread is the cached page's latch,
+     * so [wait] only changes that step: `lock()` there, or `tryLock()` and, if that fails, undo this call's pin and
+     * return null.
+     */
+    private fun fetch(pageId: Long, lockMode: LockMode, wait: Boolean): PageLock? {
         var victimPageId: Long? = null
         var needIO = false
         var frameId: Int
         var frame: Frame?
-        var isReadLocked = false
-        var isWriteLocked = false
 
         globalLatch.lock()
         try {
@@ -85,10 +104,9 @@ class BufferPoolManager(
                 frameId = getFreeFrameId()
                 frame = frames[frameId]
                 needIO = true
-                // Acquire the write lock here ahead of time; I/O happens below.
+                // Acquire the write lock here ahead of time; I/O happens below. A frame just taken from the free
+                // list or evicted has no other holder, so this never waits.
                 frame.latch.writeLock().lock()
-                isReadLocked = false
-                isWriteLocked = true
                 val currentPageId = frame.pageId.get()
                 if (frame.isDirty.get() && currentPageId != INVALID_PAGE_ID) {
                     victimPageId = currentPageId
@@ -110,60 +128,69 @@ class BufferPoolManager(
             globalLatch.unlock()
         }
         if (needIO) {
-            if (victimPageId != null) {
-                try {
-                    diskManager.writePage(victimPageId, frame.data)
-                } catch (e: Exception) {
-                    frame.latch.writeLock().unlock()
-                    globalLatch.lock()
-                    try{
-                        pageTable.remove(pageId)
-                        pageTable[victimPageId] = frameId
-                        replacer.unpin(frameId)
-                        frame.pinCount.decrementAndGet()
-                    } finally {
-                        globalLatch.unlock()
-                    }
-                    throw e
-                }
-            }
+            loadIntoFrame(pageId, victimPageId, frame)
+            // Still holding the write lock taken for the I/O above - downgraded below via
+            // PageLock.downgradeLock, same as the cache-hit path's WRITE case.
+            val pageLock = PageLock(frame, this, isReadLocked = false, isWriteLocked = true)
+            // Downgrade after PageLock construction so it happens through PageLock's own atomic
+            // write-to-read downgrade rather than duplicating that lock choreography here.
+            if (lockMode == LockMode.READ) pageLock.downgradeLock()
+            return pageLock
+        }
+        val latch = if (lockMode == LockMode.READ) frame.latch.readLock() else frame.latch.writeLock()
+        if (wait) {
+            latch.lock()
+        } else if (!latch.tryLock()) {
+            unpinPage(pageId)
+            return null
+        }
+        return PageLock(frame, this, lockMode == LockMode.READ, lockMode == LockMode.WRITE)
+    }
+
+    /**
+     * The I/O half of a cache miss, with the frame's write lock held: writes back the dirty victim
+     * ([victimPageId]) if there is one, then reads [pageId] into [frame]. On failure, undoes the
+     * mapping and pin set up for [pageId] (see [fetchPage]'s doc for what each case restores) and
+     * rethrows.
+     */
+    private fun loadIntoFrame(pageId: Long, victimPageId: Long?, frame: Frame) {
+        val frameId = frame.frameId
+        if (victimPageId != null) {
             try {
-                // Setting pageId and resetting happen inside the write lock, for consistency.
-                frame.pageId.set(pageId)
-                frame.reset()
-                diskManager.readPage(pageId, frame.data)
+                diskManager.writePage(victimPageId, frame.data)
             } catch (e: Exception) {
                 frame.latch.writeLock().unlock()
                 globalLatch.lock()
-                try{
+                try {
                     pageTable.remove(pageId)
-                    frame.pageId.set(INVALID_PAGE_ID)
-                    frame.pinCount.decrementAndGet()
+                    pageTable[victimPageId] = frameId
                     replacer.unpin(frameId)
-                    freeList.add(frameId)
+                    frame.pinCount.decrementAndGet()
                 } finally {
                     globalLatch.unlock()
                 }
                 throw e
             }
-            // Still holding the write lock taken for the I/O above (isWriteLocked already true) -
-            // downgraded below via PageLock.downgradeLock, same as the cache-hit path's WRITE case.
-        } else {
-            if (lockMode == LockMode.READ) {
-                frame.latch.readLock().lock()
-                isReadLocked = true
-                isWriteLocked = false
-            } else {
-                frame.latch.writeLock().lock()
-                isReadLocked = false
-                isWriteLocked = true
-            }
         }
-        val pageLock = PageLock(frame, this, isReadLocked, isWriteLocked)
-        // Downgrade after PageLock construction so it happens through PageLock's own atomic
-        // write-to-read downgrade rather than duplicating that lock choreography here.
-        if (needIO && lockMode == LockMode.READ) pageLock.downgradeLock()
-        return pageLock
+        try {
+            // Setting pageId and resetting happen inside the write lock, for consistency.
+            frame.pageId.set(pageId)
+            frame.reset()
+            diskManager.readPage(pageId, frame.data)
+        } catch (e: Exception) {
+            frame.latch.writeLock().unlock()
+            globalLatch.lock()
+            try {
+                pageTable.remove(pageId)
+                frame.pageId.set(INVALID_PAGE_ID)
+                frame.pinCount.decrementAndGet()
+                replacer.unpin(frameId)
+                freeList.add(frameId)
+            } finally {
+                globalLatch.unlock()
+            }
+            throw e
+        }
     }
 
     /**
