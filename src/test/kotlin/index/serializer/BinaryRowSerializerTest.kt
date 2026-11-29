@@ -294,7 +294,7 @@ class BinaryRowSerializerTest :
 
 private fun elementsEqual(a: Any?, b: Any?): Boolean = when (a) {
     is ByteArray if b is ByteArray -> a.contentEquals(b)
-    is Float if b is Float -> a.isNaN() && b.isNaN() || a == b
-    is Double if b is Double -> a.isNaN() && b.isNaN() || a == b
+    is Float if b is Float -> (a.isNaN() && b.isNaN()) || a == b
+    is Double if b is Double -> (a.isNaN() && b.isNaN()) || a == b
     else -> a == b
 }

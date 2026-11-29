@@ -89,7 +89,8 @@ class PrefixKeyTest :
                     `when`("its successor (serializeUpper) is compared with the group") {
                         then("it sorts after every key of the group and at or before the next group") {
                             for (p in values) {
-                                val upper = keys.serializeUpper(listOf(p)) ?: continue // no successor: the group is the tree's end
+                                // no successor: the group is the tree's end
+                                val upper = keys.serializeUpper(listOf(p)) ?: continue
                                 for (v in values) {
                                     withClue("upper of [$p] vs key [$p, $v]") {
                                         (Arrays.compareUnsigned(upper, keys.serialize(listOf(p, v))) > 0) shouldBe true

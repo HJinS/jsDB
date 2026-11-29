@@ -2,8 +2,11 @@
 
 package index.serializer
 
-import schema.*
-import util.*
+import schema.ColumnType
+import schema.RowSchema
+import util.decodeBinaryByteArray
+import util.decodeBinaryString
+import util.encodeBinary
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Instant

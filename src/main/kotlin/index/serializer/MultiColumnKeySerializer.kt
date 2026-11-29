@@ -1,6 +1,7 @@
 package index.serializer
 
-import schema.*
+import schema.IndexHandle
+import schema.IndexKeySchema
 import java.lang.IndexOutOfBoundsException
 
 /**

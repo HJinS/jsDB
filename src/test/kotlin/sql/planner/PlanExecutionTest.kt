@@ -170,7 +170,8 @@ class PlanExecutionTest :
             // equality prefix, then a range on the next column
             "select * from t where a = 1",
             "select * from t where a = 1 and b = 3",
-            "select * from t where a = 2 order by name", // used to seek onto the (a=2, b=NULL) key when prefixes were padded
+            // used to seek onto the (a=2, b=NULL) key when prefixes were padded
+            "select * from t where a = 2 order by name",
             "select * from t where a = 1 and b > 3",
             "select * from t where a = 1 and b <= 3",
             "select * from t where a = 1 and b >= 3 and b < 8",

@@ -11,28 +11,28 @@ class LeafNode(
 ) : Node(true, keys, maxKeys) {
 
     private var _next = next
-    private var _prev = prev
-    private val _values = values
+    private var previous = prev
+    private val mutableValues = values
 
     val next: LeafNode?
         get() = _next
 
     val values: List<ByteArray>
-        get() = Collections.unmodifiableList(_values)
+        get() = Collections.unmodifiableList(mutableValues)
 
     fun insert(idx: Int, key: ByteArray, data: ByteArray) {
         keys.add(idx, key)
-        _values.add(idx, data)
+        mutableValues.add(idx, data)
     }
 
     fun delete(keyIdx: Int) {
         keys.removeAt(keyIdx)
-        _values.removeAt(keyIdx)
+        mutableValues.removeAt(keyIdx)
     }
 
-    private fun removeFirstValue(): ByteArray = _values.removeFirst()
+    private fun removeFirstValue(): ByteArray = mutableValues.removeFirst()
 
-    private fun removeLastValue(): ByteArray = _values.removeLast()
+    private fun removeLastValue(): ByteArray = mutableValues.removeLast()
 
     /**
      * Split the leaf node into 2 pieces.
@@ -79,9 +79,9 @@ class LeafNode(
      * @return split values.
      * */
     private fun splitValues(promotionKeyIdx: Int): MutableList<ByteArray> {
-        val valueSize = _values.size
-        val splitValues = _values.takeLast(valueSize - promotionKeyIdx).toMutableList()
-        _values.subList(promotionKeyIdx, valueSize).clear()
+        val valueSize = mutableValues.size
+        val splitValues = mutableValues.takeLast(valueSize - promotionKeyIdx).toMutableList()
+        mutableValues.subList(promotionKeyIdx, valueSize).clear()
         return splitValues
     }
 
@@ -91,7 +91,7 @@ class LeafNode(
     fun linkNewSiblingNode(siblingNode: LeafNode) {
         val nextTemp = _next
         siblingNode._next = nextTemp
-        siblingNode._prev = this
+        siblingNode.previous = this
         _next = siblingNode
     }
 
@@ -126,13 +126,13 @@ class LeafNode(
             val key = node.removeFirstKey()
             val value = node.removeFirstValue()
             keys.add(key)
-            _values.add(value)
+            mutableValues.add(value)
             parentNode.keys[keyIdx] = node.keys[0]
         } else {
             val key = node.removeLastKey()
             val value = node.removeLastValue()
             keys.add(0, key)
-            _values.add(0, value)
+            mutableValues.add(0, value)
             parentNode.keys[keyIdx - 1] = key
         }
     }
@@ -152,12 +152,12 @@ class LeafNode(
             val extractedKey = rightNode.keys
             val newNextNode = rightNode.next
             leftNode.keys.addAll(extractedKey)
-            leftNode._values.addAll(rightNode.values)
+            leftNode.mutableValues.addAll(rightNode.values)
             parentNode.keys.removeAt(separationKey)
             parentNode.removeChildrenAt(separationKey + 1)
 
             leftNode._next = newNextNode
-            newNextNode?._prev = leftNode
+            newNextNode?.previous = leftNode
         }
     }
 }

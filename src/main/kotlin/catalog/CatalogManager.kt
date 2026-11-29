@@ -9,7 +9,12 @@ import index.btree.BTree
 import index.btree.ScanDirection
 import index.serializer.BinaryRowSerializer
 import index.serializer.MultiColumnKeySerializer
-import schema.*
+import schema.ColumnRow
+import schema.ColumnType
+import schema.IndexColumn
+import schema.IndexRow
+import schema.MetaPageData
+import schema.TableRow
 import storageEngine.StorageManager
 import util.EntityType
 import util.ErrorCode

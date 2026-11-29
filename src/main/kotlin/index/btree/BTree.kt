@@ -89,7 +89,8 @@ class BTree(
         throw IndexException(
             ErrorCode.SIBLING_LOCK_RETRY_EXHAUSTED,
             EngineErrorDetail(
-                reason = "Gave up after $RETRY_LIMIT attempts: a sibling leaf stayed latched. IndexName: $name TargetTableName: $targetTable",
+                reason = "Gave up after $RETRY_LIMIT attempts: a sibling leaf stayed latched. " +
+                    "IndexName: $name TargetTableName: $targetTable",
             ),
         )
     }
