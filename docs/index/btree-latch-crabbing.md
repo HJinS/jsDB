@@ -64,10 +64,11 @@ fun releaseAncestor(lock: PageLock): PageLock {
 
 | 위치 | 못 잡으면 |
 |---|---|
-| split의 R | 아무것도 바꾸기 **전에** `SiblingBusyException` → 잠금을 모두 놓고 insert를 처음부터 다시(최대 `RETRY_LIMIT`번, 넘으면 `SIBLING_LOCK_RETRY_EXHAUSTED`). update는 옛 항목을 이미 지웠으므로 insert로 마무리 |
+| split의 R | 아무것도 바꾸기 **전에** `SiblingBusyException` → 잠금을 모두 놓고, 그 페이지가 풀릴 때까지 기다린 뒤(아무것도 쥐지 않고 기다리므로 교착 없음) insert를 처음부터 다시(#88). update는 옛 항목을 이미 지웠으므로 insert로 마무리 |
 | underflow의 형제 | 없는 것으로 취급 |
 | merge의 R2 | `merge()` **전에** 시도. 실패하면 그 형제와는 merge하지 않음 |
-| 형제를 하나도 못 씀 | 재조정을 건너뛰고 멈춤. underflow 노드가 남아도 트리는 올바르고, 다음 delete가 다시 시도 |
+| 형제가 바빠서 하나도 못 씀 | 재조정을 건너뛰고 멈춤. underflow 노드가 남아도 트리는 올바르고, 다음 delete가 다시 시도 |
+| 형제가 아예 없음(부모의 자식이 하나뿐) | 바쁜 게 아니므로 부모로 올라가 부모를 재조정(#88) |
 
 경합이 없으면 시도가 실패할 일이 없으므로, 단일 스레드에서의 동작은 기다리며 잡던 때와 같다.
 
