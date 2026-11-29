@@ -19,7 +19,7 @@ data class IndexScan(
     val indexName: String,
     val lower: Bound<List<Any?>>,
     val upper: Bound<List<Any?>>,
-    val orderBy: List<ColumnOrder>
+    val orderBy: List<ColumnOrder>,
 ) : Plan
 
 /** Every row of the table. [Planner] always leaves [orderBy] empty: an order it needs comes from a [Sort] on top. */

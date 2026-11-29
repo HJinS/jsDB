@@ -9,7 +9,7 @@ class SQLErrorDetail(
     val entityType: EntityType,
     val entityName: String? = null,
     val tableName: String? = null,
-    val columnNames: List<String> = emptyList()
+    val columnNames: List<String> = emptyList(),
 ) : ErrorDetail(reason) {
     override fun StringBuilder.appendExtra() {
         append(" ").append(entityType.displayName.replaceFirstChar { it.uppercase() })

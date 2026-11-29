@@ -15,9 +15,7 @@ import sql.lexer.TokenType
 import util.requireOrThrow
 
 /** `name type [NOT NULL] [PRIMARY KEY]` - shared by CREATE TABLE and ALTER TABLE ... ADD. */
-internal class ColumnDefParser(
-    private val cursor: TokenCursor
-) {
+internal class ColumnDefParser(private val cursor: TokenCursor) {
 
     fun parse(): ColumnDef {
         val name = cursor.expectIdentifier()
@@ -43,21 +41,21 @@ internal class ColumnDefParser(
     }
 }
 
-internal class CreateParser(
-    private val cursor: TokenCursor,
-    private val columnDefs: ColumnDefParser,
-) : StatementParser {
+internal class CreateParser(private val cursor: TokenCursor, private val columnDefs: ColumnDefParser) :
+    StatementParser {
 
     override fun parse(): Statement {
         cursor.expect(TokenType.CREATE, "CREATE")
         return when {
             cursor.matchWord("table") -> parseTable()
+
             cursor.matchWord("unique") -> {
                 cursor.expectWord("index")
                 parseIndex(unique = true)
             }
 
             cursor.matchWord("index") -> parseIndex(unique = false)
+
             else -> throw cursor.unexpected("TABLE, INDEX or UNIQUE")
         }
     }
@@ -87,9 +85,7 @@ internal class CreateParser(
     }
 }
 
-internal class DropParser(
-    private val cursor: TokenCursor
-) : StatementParser {
+internal class DropParser(private val cursor: TokenCursor) : StatementParser {
 
     override fun parse(): Statement {
         cursor.expect(TokenType.DROP, "DROP")
@@ -101,10 +97,8 @@ internal class DropParser(
     }
 }
 
-internal class AlterParser(
-    private val cursor: TokenCursor,
-    private val columnDefs: ColumnDefParser,
-) : StatementParser {
+internal class AlterParser(private val cursor: TokenCursor, private val columnDefs: ColumnDefParser) :
+    StatementParser {
 
     override fun parse(): Statement {
         cursor.expect(TokenType.ALTER, "ALTER")

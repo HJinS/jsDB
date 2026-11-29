@@ -11,7 +11,4 @@ package index.data
  *   exception is `SearchPosition(`[util.INVALID_PAGE_ID]`, null)`, which instead means the walk
  *   itself is over — [pageId] is checked for that sentinel before [idx] is ever consulted.
  * */
-data class SearchPosition(
-    val pageId: Long,
-    val idx: Int?
-)
+data class SearchPosition(val pageId: Long, val idx: Int?)

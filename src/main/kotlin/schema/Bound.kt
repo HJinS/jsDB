@@ -9,7 +9,4 @@ package schema
  * @property isInclusive Whether [value] itself is included (`<=`/`>=`) or excluded (`<`/`>`).
  *   Meaningless when [value] is null.
  * */
-data class Bound<K>(
-    val value: K?,
-    val isInclusive: Boolean
-)
+data class Bound<K>(val value: K?, val isInclusive: Boolean)

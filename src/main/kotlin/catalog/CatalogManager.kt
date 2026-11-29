@@ -9,13 +9,18 @@ import index.btree.BTree
 import index.btree.ScanDirection
 import index.serializer.BinaryRowSerializer
 import index.serializer.MultiColumnKeySerializer
-import java.util.Arrays
-import schema.*
+import schema.ColumnRow
+import schema.ColumnType
+import schema.IndexColumn
+import schema.IndexRow
+import schema.MetaPageData
+import schema.TableRow
 import storageEngine.StorageManager
 import util.EntityType
 import util.ErrorCode
 import util.SQLErrorDetail
 import util.requireOrThrow
+import java.util.Arrays
 
 /**
  * System catalog: table/index/column metadata, each stored as rows in its own [BTree]
@@ -103,18 +108,13 @@ class CatalogManager(
     /**
      * Registers a new column row; does not validate uniqueness — callers (`DataBase`) check first.
      */
-    fun registerNewColumn(
-        tableId: Long,
-        ordinal: Int,
-        name: String,
-        type: String,
-        nullable: Boolean,
-    ): ColumnRow {
+    fun registerNewColumn(tableId: Long, ordinal: Int, name: String, type: String, nullable: Boolean): ColumnRow {
         val columnType =
             try {
                 ColumnType.valueOf(type)
             } catch (e: IllegalArgumentException) {
-                throw CatalogException(ErrorCode.CORRUPTED_ROW,
+                throw CatalogException(
+                    ErrorCode.CORRUPTED_ROW,
                     SQLErrorDetail(
                         entityType = EntityType.CATALOG_ROW,
                         entityName = CatalogBoot.COLUMN_CATALOG_NAME,
@@ -164,7 +164,7 @@ class CatalogManager(
                     isPrimary,
                     isUnique,
                     keyColumns.encodeKeyColumns(),
-                )
+                ),
             )
         indexCatalog.insert(keySerialized, valueSerialized)
         return IndexRow(indexId, indexName, tableName, rootPageId, isPrimary, isUnique, keyColumns)
@@ -179,11 +179,12 @@ class CatalogManager(
         val searchkey = tableCatalogKeySerializer.serialize(listOf(tableName))
         val value =
             tableCatalog.search(searchkey)
-                ?: throw CatalogException(ErrorCode.UNDEFINED_TABLE,
+                ?: throw CatalogException(
+                    ErrorCode.UNDEFINED_TABLE,
                     SQLErrorDetail(
                         entityType = EntityType.TABLE,
                         entityName = tableName,
-                    )
+                    ),
                 )
         val valueDeserialized = tableCatalogValueSerializer.deserialize(value).first
         val tableRow = TableRaw(valueDeserialized).toRow()
@@ -203,11 +204,12 @@ class CatalogManager(
 
         val value = indexCatalog.search(keySerialized)
         requireOrThrow(value != null) {
-            CatalogException(ErrorCode.UNDEFINED_OBJECT,
+            CatalogException(
+                ErrorCode.UNDEFINED_OBJECT,
                 SQLErrorDetail(
                     entityType = EntityType.INDEX,
                     entityName = indexName,
-                )
+                ),
             )
         }
 
@@ -261,19 +263,17 @@ class CatalogManager(
      * keyed by table name (and a meta page format change) — deferred until it's actually a
      * bottleneck.
      */
-    fun getIndexes(tableName: String): List<IndexRow> {
-        return indexCatalog
-            .traverse()
-            .filter {
-                val deserialized = indexCatalogValueSerializer.deserialize(it.second).first
-                val row = IndexRaw(deserialized).toRow()
-                row.tableName == tableName
-            }
-            .map {
-                val deserialized = indexCatalogValueSerializer.deserialize(it.second).first
-                IndexRaw(deserialized).toRow()
-            }
-    }
+    fun getIndexes(tableName: String): List<IndexRow> = indexCatalog
+        .traverse()
+        .filter {
+            val deserialized = indexCatalogValueSerializer.deserialize(it.second).first
+            val row = IndexRaw(deserialized).toRow()
+            row.tableName == tableName
+        }
+        .map {
+            val deserialized = indexCatalogValueSerializer.deserialize(it.second).first
+            IndexRaw(deserialized).toRow()
+        }
 
     /**
      * Removes [tableId]'s column at [ordinal], then shifts every later column (`ordinal > ordinal`)
@@ -283,7 +283,7 @@ class CatalogManager(
      * Shifts ascending (lowest ordinal first) so each destination slot is already vacated by the
      * previous step (or by this column's own removal, for the first one) before it's reused.
      */
-    fun removeColumn(tableId: Long, ordinal: Int){
+    fun removeColumn(tableId: Long, ordinal: Int) {
         val key = columnCatalogKeySerializer.serialize(listOf(tableId, ordinal))
         columnCatalog.delete(key)
         getColumns(tableId)
@@ -294,7 +294,7 @@ class CatalogManager(
                 val newKey = columnCatalogKeySerializer.serialize(listOf(tableId, column.ordinal - 1))
                 val newValue =
                     columnCatalogValueSerializer.serialize(
-                        listOf(tableId, column.ordinal - 1, column.name, column.type.name, column.nullable)
+                        listOf(tableId, column.ordinal - 1, column.name, column.type.name, column.nullable),
                     )
                 columnCatalog.update(oldKey, newKey, newValue)
             }

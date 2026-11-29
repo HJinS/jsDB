@@ -4,7 +4,6 @@ import exception.StorageEngineException
 import util.EngineErrorDetail
 import util.ErrorCode
 
-
 /**
  * An old/young 2-segment list reproducing InnoDB's Midpoint Insertion LRU.
  *
@@ -35,7 +34,7 @@ class GenerationalList(
     private val youngRatio: Double,
     private val capacity: Int,
     private val lruOldMinLength: Int,
-    private val promotionRule: PromotionRule
+    private val promotionRule: PromotionRule,
 ) {
     private val linkedList = DoublyLinkedList()
     private var midPoint: LRUNode? = null
@@ -64,9 +63,9 @@ class GenerationalList(
      * @param node The re-accessed node. Must already be in [linkedList] (i.e. not pinned).
      * */
     fun touch(node: LRUNode) {
-        if(midPoint != null && node.isOld){
-            if(promotionRule.isPromotable(node)) promoteYoung(node)
-        } else{
+        if (midPoint != null && node.isOld) {
+            if (promotionRule.isPromotable(node)) promoteYoung(node)
+        } else {
             touchYoung(node)
         }
     }
@@ -80,12 +79,12 @@ class GenerationalList(
      *
      * @param node The node to insert. Must not already be in [linkedList].
      * */
-    fun addYoung(node: LRUNode){
+    fun addYoung(node: LRUNode) {
         linkedList.addFirst(node)
-        youngCount ++
-        size ++
+        youngCount++
+        size++
         node.isOld = false
-        if(size == lruOldMinLength) markAllAsOld()
+        if (size == lruOldMinLength) markAllAsOld()
         adjustRatio()
     }
 
@@ -99,18 +98,18 @@ class GenerationalList(
      *
      * @param node The node to insert. Must not already be in [linkedList].
      * */
-    fun addOld(node: LRUNode){
-        if(size < lruOldMinLength){
+    fun addOld(node: LRUNode) {
+        if (size < lruOldMinLength) {
             addYoung(node)
-        } else{
+        } else {
             val currentMidPoint = midPoint
-            if(currentMidPoint == null){
+            if (currentMidPoint == null) {
                 linkedList.addLast(node)
-            }else {
+            } else {
                 linkedList.add(node, currentMidPoint)
             }
-            oldCount ++
-            size ++
+            oldCount++
+            size++
             expandOldList(node)
         }
     }
@@ -126,15 +125,16 @@ class GenerationalList(
      * */
     fun removeOldest(): LRUNode {
         val node = linkedList.removeLast()
-            ?: throw StorageEngineException(ErrorCode.LRU_EVICT,
+            ?: throw StorageEngineException(
+                ErrorCode.LRU_EVICT,
                 EngineErrorDetail(
-                    reason= "Could not evict frame. May be all frame is pinned or buffer pool is empty. " +
-                            "young: $youngCount, old: $oldCount, capacity: $capacity"
-                )
+                    reason = "Could not evict frame. May be all frame is pinned or buffer pool is empty. " +
+                        "young: $youngCount, old: $oldCount, capacity: $capacity",
+                ),
             )
-        if(node.isOld) oldCount-- else youngCount--
-        size --
-        if(!convertToPlainLruIfNeeded() && midPoint == node) midPoint = null
+        if (node.isOld) oldCount-- else youngCount--
+        size--
+        if (!convertToPlainLruIfNeeded() && midPoint == node) midPoint = null
         return node
     }
 
@@ -148,11 +148,11 @@ class GenerationalList(
      *
      * @param node The node to remove from [linkedList]. Must currently be in the list.
      * */
-    fun remove(node: LRUNode){
+    fun remove(node: LRUNode) {
         linkedList.remove(node)
-        if(node.isOld) oldCount -- else youngCount --
-        size --
-        if(!convertToPlainLruIfNeeded() && midPoint == node) shrinkOldList()
+        if (node.isOld) oldCount-- else youngCount--
+        size--
+        if (!convertToPlainLruIfNeeded() && midPoint == node) shrinkOldList()
     }
 
     /**
@@ -164,14 +164,14 @@ class GenerationalList(
      * (`size` ≪ `capacity`), `youngCount` could never exceed that fixed cap, making this loop
      * effectively dead code.
      * */
-    private fun adjustRatio(){
+    private fun adjustRatio() {
         val maxYoungCount = (size * youngRatio).toInt()
         var prevMidPoint = midPoint?.prev
-        while(prevMidPoint != null && youngCount > maxYoungCount){
+        while (prevMidPoint != null && youngCount > maxYoungCount) {
             prevMidPoint.isOld = true
             midPoint = prevMidPoint
-            youngCount --
-            oldCount ++
+            youngCount--
+            oldCount++
             prevMidPoint = midPoint?.prev
         }
     }
@@ -196,7 +196,7 @@ class GenerationalList(
      *
      * @param node The node just inserted into the old region. It becomes the new [midPoint].
      * */
-    private fun expandOldList(node: LRUNode){
+    private fun expandOldList(node: LRUNode) {
         midPoint = node
     }
 
@@ -215,7 +215,7 @@ class GenerationalList(
      *   is still in effect.
      * */
     private fun convertToPlainLruIfNeeded(): Boolean {
-        if(midPoint != null && size < lruOldMinLength){
+        if (midPoint != null && size < lruOldMinLength) {
             markAllAsYoung()
             return true
         }
@@ -228,7 +228,7 @@ class GenerationalList(
      * right after head as the boundary (correct since the young region is still empty, so the
      * boundary should sit right at head). Same point/behavior as InnoDB's `buf_LRU_old_init()`.
      * */
-    private fun markAllAsOld(){
+    private fun markAllAsOld() {
         linkedList.forEach { it.isOld = true }
         oldCount = size
         youngCount = 0
@@ -241,7 +241,7 @@ class GenerationalList(
      * flag and resets `LRU_old` to `nullptr` when a removal drops the length below
      * `BUF_LRU_OLD_MIN_LEN`.
      * */
-    private fun markAllAsYoung(){
+    private fun markAllAsYoung() {
         linkedList.forEach { it.isOld = false }
         oldCount = 0
         youngCount = size
@@ -257,12 +257,12 @@ class GenerationalList(
      *
      * @param node The old node to promote. Must currently be in the old region.
      * */
-    internal fun promoteYoung(node: LRUNode){
-        if(midPoint == node) shrinkOldList()
+    internal fun promoteYoung(node: LRUNode) {
+        if (midPoint == node) shrinkOldList()
         linkedList.remove(node)
-        oldCount --
+        oldCount--
         linkedList.addFirst(node)
-        youngCount ++
+        youngCount++
         node.isOld = false
         adjustRatio()
     }
@@ -278,11 +278,11 @@ class GenerationalList(
      *
      * @param node The node to move to head. Must currently be in [linkedList].
      * */
-    internal fun touchYoung(node: LRUNode){
-        if(node.isOld){
+    internal fun touchYoung(node: LRUNode) {
+        if (node.isOld) {
             node.isOld = false
-            oldCount --
-            youngCount ++
+            oldCount--
+            youngCount++
         }
         linkedList.remove(node)
         linkedList.addFirst(node)

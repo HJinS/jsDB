@@ -7,5 +7,5 @@ data class IndexRow(
     val rootPageId: Long?,
     val isPrimary: Boolean,
     val isUnique: Boolean,
-    val keyColumns: List<IndexColumn>
+    val keyColumns: List<IndexColumn>,
 )

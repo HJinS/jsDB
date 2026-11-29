@@ -14,8 +14,8 @@ data class IndexHandle(
     val metadata: IndexRow,
     val btree: BTree,
     val keySerializer: KeySerializer<List<Any?>>,
-    val valueSerializer: ValueSerializer<List<Any?>>
-){
+    val valueSerializer: ValueSerializer<List<Any?>>,
+) {
     val columnNames: List<String> by lazy { metadata.keyColumns.map { it.name } }
 
     /** Pulls this index's key columns (in [columnNames] order) out of a [Row], ready for [keySerializer]. */

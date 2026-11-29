@@ -16,28 +16,23 @@ class InternalNode(
                 override val size: Int
                     get() = page.recordCount + 1
 
-                override fun get(index: Int): ByteArray =
-                    if (index == 0) {
-                        valueSerializer.serialize(page.leftMostChildPageId)
-                    } else {
-                        page.getData(index - 1).second
-                    }
+                override fun get(index: Int): ByteArray = if (index == 0) {
+                    valueSerializer.serialize(page.leftMostChildPageId)
+                } else {
+                    page.getData(index - 1).second
+                }
             }
 
     val rightMostChildPageId: Long
         get() = childPageId(page.recordCount)
 
-    fun childPageId(index: Int): Long =
-        if (index == 0) {
-            page.leftMostChildPageId
-        } else {
-            valueSerializer.deserialize(page.getData(index - 1).second)
-        }
+    fun childPageId(index: Int): Long = if (index == 0) {
+        page.leftMostChildPageId
+    } else {
+        valueSerializer.deserialize(page.getData(index - 1).second)
+    }
 
-    fun updateKey(
-        slotId: Int,
-        key: ByteArray,
-    ) {
+    fun updateKey(slotId: Int, key: ByteArray) {
         val (_, value) = page.getData(slotId)
         page.updateData(slotId, key, value)
     }
@@ -83,10 +78,7 @@ class InternalNode(
         return resultKey to resultValue
     }
 
-    override fun appendAllData(
-        keys: List<ByteArray>,
-        values: List<ByteArray>,
-    ) {
+    override fun appendAllData(keys: List<ByteArray>, values: List<ByteArray>) {
         val startSlot = page.recordCount
         for (slotId in keys.indices) {
             page.insertData(startSlot + slotId, keys[slotId], values[slotId])
@@ -133,11 +125,7 @@ class InternalNode(
      * @param parentNode Parent node to update new separation key.
      * @param keyIdx Separation key.
      * */
-    override fun redistribute(
-        targetNode: Node,
-        parentNode: InternalNode,
-        keyIdx: Int,
-    ) {
+    override fun redistribute(targetNode: Node, parentNode: InternalNode, keyIdx: Int) {
         // Borrow from right sibling
         if (isLeft(targetNode.page.pageId, parentNode, keyIdx)) {
             val removedParentKey = parentNode.page.getData(keyIdx).first
@@ -161,11 +149,7 @@ class InternalNode(
      *
      * @see Node.merge
      * */
-    override fun merge(
-        targetNode: Node,
-        parentNode: InternalNode,
-        keyIdx: Int,
-    ): Pair<Long, Long> {
+    override fun merge(targetNode: Node, parentNode: InternalNode, keyIdx: Int): Pair<Long, Long> {
         orderNode(targetNode, parentNode, keyIdx).let { (separationKeyIdx, lNode, rNode) ->
             val separationKey = parentNode.page.deleteData(separationKeyIdx).first
             val leftNode = lNode as InternalNode

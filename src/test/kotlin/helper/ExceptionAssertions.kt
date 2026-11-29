@@ -12,7 +12,7 @@ import util.ErrorCode
  */
 inline fun <reified T> shouldThrowCode(
     code: ErrorCode,
-    noinline block: () -> Any?
+    noinline block: () -> Any?,
 ): T where T : Throwable, T : CodedException {
     val error = shouldThrow<T>(block)
     error.code shouldBe code

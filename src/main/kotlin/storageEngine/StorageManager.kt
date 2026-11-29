@@ -58,13 +58,15 @@ class StorageManager(
     }
 
     private fun requireValidPageId(pageId: Long) {
-        if (pageId <= 0L)
-            throw StorageEngineException(ErrorCode.INVALID_PAGE_ID,
+        if (pageId <= 0L) {
+            throw StorageEngineException(
+                ErrorCode.INVALID_PAGE_ID,
                 EngineErrorDetail(
                     pageId = pageId,
                     reason = "Attempt to fetch invalid page",
-                )
+                ),
             )
+        }
     }
 
     /** Returns [pageLock] if [pageId] is a live B+Tree node page; otherwise closes it and throws. */
@@ -72,18 +74,20 @@ class StorageManager(
         var needToThrow = false
         val pageType = pageLock.asReadView { buffer ->
             val page = SlottedPage(indexConfig, pageId, buffer)
-            if (!(page.type == PageType.INTERNAL_NODE || page.type == PageType.LEAF_NODE))
+            if (!(page.type == PageType.INTERNAL_NODE || page.type == PageType.LEAF_NODE)) {
                 needToThrow = true
+            }
             page.type
         }
         if (needToThrow) {
             pageLock.close()
-            throw StorageEngineException(ErrorCode.INVALID_PAGE_TYPE,
+            throw StorageEngineException(
+                ErrorCode.INVALID_PAGE_TYPE,
                 EngineErrorDetail(
                     pageId = pageId,
                     pageType = pageType,
                     reason = "Incompatible page type",
-                )
+                ),
             )
         }
         return pageLock

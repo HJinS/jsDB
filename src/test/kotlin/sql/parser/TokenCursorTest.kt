@@ -66,14 +66,14 @@ class TokenCursorTest :
                     unexpected {
                         cursor.expect(
                             TokenType.FROM,
-                            "FROM"
+                            "FROM",
                         )
                     }.message shouldBe "[42601/UNEXPECTED_TOKEN] at offset 0: expected FROM but found 'a'"
                     cursor.pos shouldBe 0
                     unexpected {
                         cursorOf("").expect(
                             TokenType.FROM,
-                            "FROM"
+                            "FROM",
                         )
                     }.message shouldBe "[42601/UNEXPECTED_TOKEN] at offset 0: expected FROM but found end of input"
                 }
@@ -97,7 +97,7 @@ class TokenCursorTest :
             `when`("the expected word is missing") {
                 then("the error shows the word in uppercase") {
                     unexpected { cursorOf("x").expectWord("key") }.message shouldBe
-                            "[42601/UNEXPECTED_TOKEN] at offset 0: expected KEY but found 'x'"
+                        "[42601/UNEXPECTED_TOKEN] at offset 0: expected KEY but found 'x'"
                 }
             }
         }
@@ -113,7 +113,8 @@ class TokenCursorTest :
 
             `when`("a keyword, a number or the end of input stands where a name belongs") {
                 then("it is rejected") {
-                    unexpected { cursorOf("select").expectIdentifier() }.message shouldBe "[42601/UNEXPECTED_TOKEN] at offset 0: expected identifier but found 'select'"
+                    unexpected { cursorOf("select").expectIdentifier() }.message shouldBe
+                        "[42601/UNEXPECTED_TOKEN] at offset 0: expected identifier but found 'select'"
                     unexpected { cursorOf("1").expectIdentifier() }
                     unexpected { cursorOf("").expectIdentifier() }
                 }
@@ -132,8 +133,10 @@ class TokenCursorTest :
 
             `when`("something other than an integer is found") {
                 then("it is rejected, and an unsigned read refuses a minus") {
-                    unexpected { cursorOf("-").expectSignedInteger() }.message shouldBe "[42601/UNEXPECTED_TOKEN] at offset 1: expected integer but found end of input"
-                    unexpected { cursorOf("1.5").expectInteger() }.message shouldBe "[42601/UNEXPECTED_TOKEN] at offset 0: expected integer but found '1.5'"
+                    unexpected { cursorOf("-").expectSignedInteger() }.message shouldBe
+                        "[42601/UNEXPECTED_TOKEN] at offset 1: expected integer but found end of input"
+                    unexpected { cursorOf("1.5").expectInteger() }.message shouldBe
+                        "[42601/UNEXPECTED_TOKEN] at offset 0: expected integer but found '1.5'"
                     unexpected { cursorOf("-x").expectSignedInteger() }
                     unexpected { cursorOf("-5").expectInteger() }
                 }
@@ -146,7 +149,7 @@ class TokenCursorTest :
                     cursorOf("a, b ,c").let { c -> c.commaSeparated { c.expectIdentifier() } } shouldBe listOf(
                         "a",
                         "b",
-                        "c"
+                        "c",
                     )
                     cursorOf("a").let { c -> c.commaSeparated { c.expectIdentifier() } } shouldBe listOf("a")
                 }
@@ -163,8 +166,14 @@ class TokenCursorTest :
 
             `when`("the list is malformed") {
                 then("a trailing, a leading or a missing first item is rejected") {
-                    unexpected { cursorOf("a,").let { c -> c.commaSeparated { c.expectIdentifier() } } }.message shouldBe "[42601/UNEXPECTED_TOKEN] at offset 2: expected identifier but found end of input"
-                    unexpected { cursorOf(",a").let { c -> c.commaSeparated { c.expectIdentifier() } } }.message shouldBe "[42601/UNEXPECTED_TOKEN] at offset 0: expected identifier but found ','"
+                    unexpected {
+                        cursorOf("a,").let { c -> c.commaSeparated { c.expectIdentifier() } }
+                    }.message shouldBe
+                        "[42601/UNEXPECTED_TOKEN] at offset 2: expected identifier but found end of input"
+                    unexpected {
+                        cursorOf(",a").let { c -> c.commaSeparated { c.expectIdentifier() } }
+                    }.message shouldBe
+                        "[42601/UNEXPECTED_TOKEN] at offset 0: expected identifier but found ','"
                     unexpected { cursorOf("").let { c -> c.commaSeparated { c.expectIdentifier() } } }
                 }
             }
@@ -176,16 +185,25 @@ class TokenCursorTest :
                     cursorOf("(x)").let { c -> c.parenthesized { c.expectIdentifier() } } shouldBe "x"
                     cursorOf("(a, b)").let { c -> c.parenthesizedList { c.expectIdentifier() } } shouldBe listOf(
                         "a",
-                        "b"
+                        "b",
                     )
                 }
             }
 
             `when`("a parenthesis is missing or the list is empty") {
                 then("each case is rejected with its own message") {
-                    unexpected { cursorOf("()").let { c -> c.parenthesizedList { c.expectIdentifier() } } }.message shouldBe "[42601/UNEXPECTED_TOKEN] at offset 1: expected identifier but found ')'"
-                    unexpected { cursorOf("(a").let { c -> c.parenthesizedList { c.expectIdentifier() } } }.message shouldBe "[42601/UNEXPECTED_TOKEN] at offset 2: expected ')' but found end of input"
-                    unexpected { cursorOf("a)").let { c -> c.parenthesizedList { c.expectIdentifier() } } }.message shouldBe "[42601/UNEXPECTED_TOKEN] at offset 0: expected '(' but found 'a'"
+                    unexpected {
+                        cursorOf("()").let { c -> c.parenthesizedList { c.expectIdentifier() } }
+                    }.message shouldBe
+                        "[42601/UNEXPECTED_TOKEN] at offset 1: expected identifier but found ')'"
+                    unexpected {
+                        cursorOf("(a").let { c -> c.parenthesizedList { c.expectIdentifier() } }
+                    }.message shouldBe
+                        "[42601/UNEXPECTED_TOKEN] at offset 2: expected ')' but found end of input"
+                    unexpected {
+                        cursorOf("a)").let { c -> c.parenthesizedList { c.expectIdentifier() } }
+                    }.message shouldBe
+                        "[42601/UNEXPECTED_TOKEN] at offset 0: expected '(' but found 'a'"
                 }
             }
         }
@@ -193,15 +211,27 @@ class TokenCursorTest :
         given("sort directions") {
             `when`("a direction word follows") {
                 then("DESC is true, ASC is false, and either is consumed") {
-                    cursorOf("desc").let { c -> c.matchDescending() shouldBe true; c.pos shouldBe 1 }
-                    cursorOf("ASC").let { c -> c.matchDescending() shouldBe false; c.pos shouldBe 1 }
+                    cursorOf("desc").let { c ->
+                        c.matchDescending() shouldBe true
+                        c.pos shouldBe 1
+                    }
+                    cursorOf("ASC").let { c ->
+                        c.matchDescending() shouldBe false
+                        c.pos shouldBe 1
+                    }
                 }
             }
 
             `when`("no direction follows, or it is a quoted name") {
                 then("it is false and nothing is consumed") {
-                    cursorOf("x").let { c -> c.matchDescending() shouldBe false; c.pos shouldBe 0 }
-                    cursorOf("\"desc\"").let { c -> c.matchDescending() shouldBe false; c.pos shouldBe 0 }
+                    cursorOf("x").let { c ->
+                        c.matchDescending() shouldBe false
+                        c.pos shouldBe 0
+                    }
+                    cursorOf("\"desc\"").let { c ->
+                        c.matchDescending() shouldBe false
+                        c.pos shouldBe 0
+                    }
                 }
             }
         }
@@ -215,7 +245,10 @@ class TokenCursorTest :
                 val cursor = cursorOf("a")
                 then("the depth rises inside it, falls after it, and the block's value is returned") {
                     cursor.depth shouldBe 0
-                    cursor.nested { cursor.depth shouldBe 1; cursor.nested { cursor.depth shouldBe 2 } }
+                    cursor.nested {
+                        cursor.depth shouldBe 1
+                        cursor.nested { cursor.depth shouldBe 2 }
+                    }
                     cursor.depth shouldBe 0
                     cursor.nested { 42 } shouldBe 42
                 }

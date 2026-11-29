@@ -1,0 +1,107 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:Lexer.kt:Lexer$(cursor.current == 'e' || cursor.current == 'E') &amp;&amp; (cursor[1].isDigit() || (cursor[1] in "+-" &amp;&amp; cursor[2].isDigit()))</ID>
+    <ID>ComplexCondition:Lexer.kt:Lexer$char == ' ' || char == '\t' || char == '\n' || char == '\r'</ID>
+    <ID>CyclomaticComplexMethod:BTree.kt:BTree$private fun handleUnderflow</ID>
+    <ID>CyclomaticComplexMethod:BTree.kt:BTree$private fun split</ID>
+    <ID>CyclomaticComplexMethod:BaseKeySerializer.kt:BaseKeySerializer$protected fun packKeyItem: ByteArray</ID>
+    <ID>CyclomaticComplexMethod:BaseKeySerializer.kt:BaseKeySerializer$protected fun unpackKeyItem: Pair&lt;Any?, Int&gt;</ID>
+    <ID>CyclomaticComplexMethod:BinaryRowSerializer.kt:BinaryRowSerializer$override fun serialize: ByteArray</ID>
+    <ID>CyclomaticComplexMethod:Binder.kt:Binder$private fun predicate: Predicate</ID>
+    <ID>CyclomaticComplexMethod:Cursor.kt:Cursor$fun step: Pair&lt;ByteArray, ByteArray&gt;?</ID>
+    <ID>CyclomaticComplexMethod:IndexMatcher.kt:fun matchIndex: IndexMatch?</ID>
+    <ID>CyclomaticComplexMethod:Lexer.kt:Lexer$private fun scanNumber</ID>
+    <ID>CyclomaticComplexMethod:Lexer.kt:Lexer$private fun scanOperator</ID>
+    <ID>CyclomaticComplexMethod:Lexer.kt:Lexer$private fun skipWhitespaceAndComments</ID>
+    <ID>CyclomaticComplexMethod:PlanExecutionTest.kt:private fun randomQuery: String</ID>
+    <ID>CyclomaticComplexMethod:PrefixRangeScanTest.kt:PrefixRangeScanTest$fun expected: List&lt;Long&gt;</ID>
+    <ID>CyclomaticComplexMethod:SqlRobustnessTest.kt:private fun renderWithPrecedence: Pair&lt;String, Int&gt;</ID>
+    <ID>CyclomaticComplexMethod:SqlRobustnessTest.kt:private fun symbolOf</ID>
+    <ID>CyclomaticComplexMethod:Table.kt:Table$fun selectByRange: List&lt;Row&gt;</ID>
+    <ID>CyclomaticComplexMethod:Table.kt:Table$private fun &lt;K&gt; serializeBound: ByteArray?</ID>
+    <ID>DestructuringDeclarationWithTooManyEntries:BTree.kt:BTree$val (currentPageId, level, isLeaf, idx, currentLock) = item</ID>
+    <ID>DestructuringDeclarationWithTooManyEntries:BTree.kt:BTree$var (node, level, isLeaf, idx) = item</ID>
+    <ID>DestructuringDeclarationWithTooManyEntries:Binder.kt:Binder$val (operand, low, high, negated) = expr</ID>
+    <ID>ExplicitItLambdaParameter:SqlRobustnessTest.kt:SqlRobustnessTest${ it: Token -&gt; it.type != TokenType.EOF }</ID>
+    <ID>LargeClass:BTree.kt:BTree</ID>
+    <ID>LargeClass:BTreeTest.kt:BTreeTest : BehaviorSpec</ID>
+    <ID>LargeClass:TableTest.kt:TableTest : BehaviorSpec</ID>
+    <ID>LongMethod:BTree.kt:BTree$fun update</ID>
+    <ID>LongMethod:BTree.kt:BTree$private fun handleUnderflow</ID>
+    <ID>LongMethod:BTree.kt:BTree$private fun split</ID>
+    <ID>LongMethod:BTreeConcurrentScanTest.kt:BTreeConcurrentScanTest$fun attempt: String?</ID>
+    <ID>LongMethod:BaseKeySerializer.kt:BaseKeySerializer$protected fun packKeyItem: ByteArray</ID>
+    <ID>LongMethod:BaseKeySerializer.kt:BaseKeySerializer$protected fun unpackKeyItem: Pair&lt;Any?, Int&gt;</ID>
+    <ID>LongMethod:BufferPoolManager.kt:BufferPoolManager$fun newPage: PageLock</ID>
+    <ID>LongMethod:Cursor.kt:Cursor$fun step: Pair&lt;ByteArray, ByteArray&gt;?</ID>
+    <ID>LongMethod:DataBase.kt:DataBase$fun createIndex: IndexHandle</ID>
+    <ID>LongMethod:DataBase.kt:DataBase$fun createTable: Table</ID>
+    <ID>LongMethod:DataBase.kt:DataBase$fun dropColumn</ID>
+    <ID>LongMethod:IndexMatcher.kt:fun matchIndex: IndexMatch?</ID>
+    <ID>LongMethod:Table.kt:Table$fun selectByRange: List&lt;Row&gt;</ID>
+    <ID>LoopWithTooManyJumpStatements:BTree.kt:BTree$while</ID>
+    <ID>LoopWithTooManyJumpStatements:BaseKeySerializer.kt:BaseKeySerializer$for</ID>
+    <ID>LoopWithTooManyJumpStatements:CatalogManager.kt:CatalogManager$while</ID>
+    <ID>LoopWithTooManyJumpStatements:Lexer.kt:Lexer$while</ID>
+    <ID>MagicNumber:BaseKeySerializer.kt:BaseKeySerializer$0xFF</ID>
+    <ID>MagicNumber:BinaryRowSerializer.kt:BinaryRowSerializer$16</ID>
+    <ID>MagicNumber:BinaryRowSerializer.kt:BinaryRowSerializer$8</ID>
+    <ID>MagicNumber:CatalogMapper.kt:3</ID>
+    <ID>MagicNumber:Constant.kt:MetaPageOffset.COLUMN_CATALOG_ROOT_PAGE_ID$24</ID>
+    <ID>MagicNumber:Constant.kt:MetaPageOffset.INDEX_CATALOG_ROOT_PAGE_ID$32</ID>
+    <ID>MagicNumber:Constant.kt:MetaPageOffset.NEXT_INDEX_ID$48</ID>
+    <ID>MagicNumber:Constant.kt:MetaPageOffset.NEXT_PAGE_ID$8</ID>
+    <ID>MagicNumber:Constant.kt:MetaPageOffset.NEXT_TABLE_ID$40</ID>
+    <ID>MagicNumber:Constant.kt:MetaPageOffset.TABLE_CATALOG_ROOT_PAGE_ID$16</ID>
+    <ID>MagicNumber:Constant.kt:PageHeaderOffset.FREE_SPACE_END$14</ID>
+    <ID>MagicNumber:Constant.kt:PageHeaderOffset.FREE_SPACE_START$12</ID>
+    <ID>MagicNumber:Constant.kt:PageHeaderOffset.LEFT_SIBLING_PAGE_ID$32</ID>
+    <ID>MagicNumber:Constant.kt:PageHeaderOffset.LSN$48</ID>
+    <ID>MagicNumber:Constant.kt:PageHeaderOffset.PAGE_TYPE$8</ID>
+    <ID>MagicNumber:Constant.kt:PageHeaderOffset.PARENT_PAGE_ID$24</ID>
+    <ID>MagicNumber:Constant.kt:PageHeaderOffset.RECORD_COUNT$10</ID>
+    <ID>MagicNumber:Constant.kt:PageHeaderOffset.RESERVED_ONE$9</ID>
+    <ID>MagicNumber:Constant.kt:PageHeaderOffset.RESERVED_THREE$16</ID>
+    <ID>MagicNumber:Constant.kt:PageHeaderOffset.RESERVED_TWO$18</ID>
+    <ID>MagicNumber:Constant.kt:PageHeaderOffset.RIGHT_SIBLING_PAGE_ID$40</ID>
+    <ID>MagicNumber:Encoder.kt:0x7F</ID>
+    <ID>MagicNumber:Encoder.kt:0x80</ID>
+    <ID>MagicNumber:Encoder.kt:16</ID>
+    <ID>MagicNumber:Encoder.kt:32</ID>
+    <ID>MagicNumber:Encoder.kt:7</ID>
+    <ID>MagicNumber:MultiColumnKeySerializer.kt:MultiColumnKeySerializer$0xFF</ID>
+    <ID>MatchingDeclarationName:IndexMatcher.kt:IndexMatch</ID>
+    <ID>NestedBlockDepth:IndexMatcher.kt:fun matchIndex: IndexMatch?</ID>
+    <ID>RethrowCaughtException:BTree.kt:BTree$throw e</ID>
+    <ID>ReturnCount:BTree.kt:BTree$fun search: Cursor?</ID>
+    <ID>ReturnCount:BTree.kt:BTree$private fun findSearchPosition: SearchPosition?</ID>
+    <ID>ReturnCount:BTreeConcurrentScanTest.kt:BTreeConcurrentScanTest$fun attempt: String?</ID>
+    <ID>ReturnCount:BufferPoolManager.kt:BufferPoolManager$private fun fetch: PageLock?</ID>
+    <ID>ReturnCount:Cursor.kt:Cursor$fun step: Pair&lt;ByteArray, ByteArray&gt;?</ID>
+    <ID>ReturnCount:Expression.kt:Comparison$override fun test: TriBool</ID>
+    <ID>ReturnCount:IndexMatcher.kt:fun satisfiesOrder: Boolean</ID>
+    <ID>ReturnCount:Table.kt:Table$fun selectByRange: List&lt;Row&gt;</ID>
+    <ID>ThrowsCount:BTree.kt:BTree$private fun split</ID>
+    <ID>ThrowsCount:BufferPoolManager.kt:BufferPoolManager$fun newPage: PageLock</ID>
+    <ID>ThrowsCount:Encoder.kt:fun ByteArray.decodeKeyColumns: List&lt;IndexColumn&gt;</ID>
+    <ID>TooGenericExceptionCaught:BTree.kt:BTree$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:BaseKeySerializer.kt:BaseKeySerializer$exception: IndexOutOfBoundsException</ID>
+    <ID>TooGenericExceptionCaught:BufferPoolManager.kt:BufferPoolManager$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:CatalogMapper.kt:e: IndexOutOfBoundsException</ID>
+    <ID>TooGenericExceptionCaught:CodedException.kt:e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:Encoder.kt:e: IndexOutOfBoundsException</ID>
+    <ID>TooGenericExceptionCaught:SlottedPage.kt:SlottedPage$e: Exception</ID>
+    <ID>TooManyFunctions:BTree.kt:BTree</ID>
+    <ID>TooManyFunctions:CatalogManager.kt:CatalogManager</ID>
+    <ID>TooManyFunctions:DataBase.kt:DataBase</ID>
+    <ID>TooManyFunctions:Encoder.kt:util.Encoder.kt</ID>
+    <ID>TooManyFunctions:ExpressionParser.kt:ExpressionParser</ID>
+    <ID>TooManyFunctions:GenerationalList.kt:GenerationalList</ID>
+    <ID>TooManyFunctions:Lexer.kt:Lexer</ID>
+    <ID>TooManyFunctions:Node.kt:Node</ID>
+    <ID>TooManyFunctions:Table.kt:Table</ID>
+    <ID>TooManyFunctions:TokenCursor.kt:TokenCursor</ID>
+  </CurrentIssues>
+</SmellBaseline>

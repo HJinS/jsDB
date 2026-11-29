@@ -4,8 +4,8 @@ import exception.SqlSyntaxException
 import helper.shouldThrowCode
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
-import java.math.BigDecimal
 import util.ErrorCode
+import java.math.BigDecimal
 
 class LexerTest :
     BehaviorSpec({
@@ -21,7 +21,7 @@ class LexerTest :
                         TokenType.IDENTIFIER,
                         TokenType.FROM,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                     result[1].value shouldBe "id"
                     result[1].text shouldBe "ID"
@@ -30,7 +30,8 @@ class LexerTest :
 
             `when`("lexing words that are only keywords in some grammar positions") {
                 then("they are plain identifiers") {
-                    types("table key add asc desc index unique") shouldBe List(7) { TokenType.IDENTIFIER } + TokenType.EOF
+                    types("table key add asc desc index unique") shouldBe
+                        List(7) { TokenType.IDENTIFIER } + TokenType.EOF
                 }
             }
 
@@ -77,7 +78,7 @@ class LexerTest :
                         TokenType.DECIMAL,
                         TokenType.DECIMAL,
                         TokenType.INTEGER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                     result[0].value shouldBe BigDecimal("1.5e-3")
                     result[1].value shouldBe BigDecimal(".5")
@@ -96,7 +97,7 @@ class LexerTest :
             `when`("lexing t.col") {
                 then("the dot stays a DOT token") {
                     types("t.col") shouldBe
-                            listOf(TokenType.IDENTIFIER, TokenType.DOT, TokenType.IDENTIFIER, TokenType.EOF)
+                        listOf(TokenType.IDENTIFIER, TokenType.DOT, TokenType.IDENTIFIER, TokenType.EOF)
                 }
             }
 
@@ -106,7 +107,7 @@ class LexerTest :
                         TokenType.IDENTIFIER,
                         TokenType.MINUS,
                         TokenType.INTEGER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                 }
             }
@@ -131,7 +132,7 @@ class LexerTest :
                         TokenType.IDENTIFIER,
                         TokenType.CONCAT,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                 }
             }
@@ -181,7 +182,7 @@ class LexerTest :
                         TokenType.IDENTIFIER,
                         TokenType.SLASH,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                 }
             }
@@ -266,13 +267,15 @@ class LexerTest :
         given("words that only look like keywords or internal token names") {
             `when`("a keyword is a prefix, a suffix, or part of a longer word") {
                 then("the whole word is one identifier") {
-                    types("selection select1 _select selects xfrom") shouldBe List(5) { TokenType.IDENTIFIER } + TokenType.EOF
+                    types("selection select1 _select selects xfrom") shouldBe
+                        List(5) { TokenType.IDENTIFIER } + TokenType.EOF
                 }
             }
 
             `when`("an identifier is spelled like a TokenType constant that is not a keyword") {
                 then("it stays an identifier, never turning into EOF, STRING, ...") {
-                    types("eof identifier integer decimal string lparen comma") shouldBe List(7) { TokenType.IDENTIFIER } + TokenType.EOF
+                    types("eof identifier integer decimal string lparen comma") shouldBe
+                        List(7) { TokenType.IDENTIFIER } + TokenType.EOF
                 }
             }
         }
@@ -346,7 +349,7 @@ class LexerTest :
                         BigDecimal("1e5"),
                         BigDecimal("1E+5"),
                         BigDecimal("1.5E-2"),
-                        BigDecimal(".5e2")
+                        BigDecimal(".5e2"),
                     )
                 }
             }
@@ -365,20 +368,20 @@ class LexerTest :
                         TokenType.IDENTIFIER,
                         TokenType.NE,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                     types("a!==b") shouldBe listOf(
                         TokenType.IDENTIFIER,
                         TokenType.NE,
                         TokenType.EQ,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                     types("a||b") shouldBe listOf(
                         TokenType.IDENTIFIER,
                         TokenType.CONCAT,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                 }
             }
@@ -397,7 +400,7 @@ class LexerTest :
                         TokenType.MINUS,
                         TokenType.MINUS,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                     types("a--b") shouldBe listOf(TokenType.IDENTIFIER, TokenType.EOF)
                 }
@@ -422,7 +425,10 @@ class LexerTest :
 
             `when`("the slash of the opener doubles as the slash of the closer") {
                 then("'/*/' is still an unterminated comment") {
-                    shouldThrowCode<SqlSyntaxException>(ErrorCode.UNTERMINATED_COMMENT) { Lexer("/*/").tokenize() }.detail.offset shouldBe 0
+                    shouldThrowCode<SqlSyntaxException>(ErrorCode.UNTERMINATED_COMMENT) {
+                        Lexer("/*/").tokenize()
+                    }.detail.offset shouldBe
+                        0
                 }
             }
 
@@ -436,7 +442,11 @@ class LexerTest :
                 then("nothing but EOF comes back, positioned at the input length") {
                     tokens("-- x").map { it.type } shouldBe listOf(TokenType.EOF)
                     tokens("/* x */").map { it.type } shouldBe listOf(TokenType.EOF)
-                    tokens("  \t\r\n").let { it.map { t -> t.type } shouldBe listOf(TokenType.EOF); it[0].offset shouldBe 5 }
+                    tokens("  \t\r\n").let {
+                        it.map { t -> t.type } shouldBe listOf(TokenType.EOF)
+                        it[0].offset shouldBe
+                            5
+                    }
                 }
             }
 
@@ -469,7 +479,10 @@ class LexerTest :
                     for (token in result.dropLast(1)) {
                         sql.substring(token.offset, token.offset + token.text.length) shouldBe token.text
                     }
-                    result.last().let { it.offset shouldBe sql.length; it.text shouldBe "" }
+                    result.last().let {
+                        it.offset shouldBe sql.length
+                        it.text shouldBe ""
+                    }
                 }
             }
         }

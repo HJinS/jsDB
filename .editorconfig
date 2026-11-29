@@ -1,6 +1,24 @@
 root = true
 
+# Project-wide Kotlin style, enforced by ktlint (./gradlew ktlintCheck / ktlintFormat) - not by any editor.
+# Code quality rules (function length, nesting, complexity, ...) live in config/detekt/detekt.yml.
 [*.{kt,kts}]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+
+# IntelliJ's official Kotlin conventions - the same style gradle.properties' kotlin.code.style=official sets for
+# the IDE, so formatting in IntelliJ and running ktlintFormat agree.
+ktlint_code_style = intellij_idea
+max_line_length = 120
+
+# Trailing commas on every multi-line list (arguments, parameters, ...): adding or removing an item is a one-line diff.
+ij_kotlin_allow_trailing_comma = true
+ij_kotlin_allow_trailing_comma_on_call_site = true
+
+# No wildcard imports.
 ij_kotlin_name_count_to_use_star_import = 2147483647
 ij_kotlin_name_count_to_use_star_import_for_members = 2147483647
 ij_kotlin_packages_to_use_import_on_demand = unset

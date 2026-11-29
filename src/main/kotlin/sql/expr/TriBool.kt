@@ -16,7 +16,10 @@ package sql.expr
  * ([isTrue]), so [FALSE] and [UNKNOWN] rows are both dropped.
  */
 enum class TriBool {
-    TRUE, FALSE, UNKNOWN;
+    TRUE,
+    FALSE,
+    UNKNOWN,
+    ;
 
     /** Whether a row with this result passes a WHERE: only [TRUE] does. */
     val isTrue get() = this == TRUE

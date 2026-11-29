@@ -6,8 +6,6 @@ import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.collections.shouldBeIn
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
-import java.math.BigDecimal
-import kotlin.random.Random
 import sql.ast.Between
 import sql.ast.Binary
 import sql.ast.BinaryOp
@@ -26,6 +24,8 @@ import sql.lexer.Token
 import sql.lexer.TokenType
 import sql.parser.Parser
 import util.ErrorCode
+import java.math.BigDecimal
+import kotlin.random.Random
 
 private val LEXER_ERRORS = setOf(
     ErrorCode.UNTERMINATED_STRING,
@@ -77,7 +77,9 @@ private fun render(expr: Expr, minPrecedence: Int): String {
 
 private fun renderWithPrecedence(expr: Expr): Pair<String, Int> = when (expr) {
     is Literal -> literalText(expr.value) to 8
+
     is ColumnRef -> expr.name to 8
+
     is Unary -> when (expr.op) {
         UnaryOp.NOT -> "NOT ${render(expr.operand, 3)}" to 3
         UnaryOp.NEG -> "- ${render(expr.operand, 7)}" to 7
@@ -95,12 +97,13 @@ private fun renderWithPrecedence(expr: Expr): Pair<String, Int> = when (expr) {
     }
 
     is IsNull -> "${render(expr.operand, 5)} IS ${if (expr.negated) "NOT " else ""}NULL" to 4
+
     is InList ->
         "${render(expr.operand, 5)} ${if (expr.negated) "NOT " else ""}IN (${
             expr.items.joinToString(", ") {
                 render(
                     it,
-                    1
+                    1,
                 )
             }
         })" to 4
@@ -109,7 +112,7 @@ private fun renderWithPrecedence(expr: Expr): Pair<String, Int> = when (expr) {
         "${render(expr.operand, 5)} ${if (expr.negated) "NOT " else ""}BETWEEN ${
             render(
                 expr.low,
-                5
+                5,
             )
         } AND ${render(expr.high, 5)}" to 4
 
@@ -143,8 +146,11 @@ private fun symbolOf(op: BinaryOp) = when (op) {
 
 private fun randomLeaf(random: Random): Expr = when (random.nextInt(4)) {
     0 -> ColumnRef(listOf("a", "b", "c", "key", "table", "desc")[random.nextInt(6)])
+
     1 -> Literal(listOf(0L, 1L, 7L, 123456789L, Long.MAX_VALUE)[random.nextInt(5)])
+
     2 -> Literal(listOf("a", "it's", "", "x y", "%a_")[random.nextInt(5)])
+
     else -> when (random.nextInt(4)) {
         0 -> Literal(null)
         1 -> Literal(true)
@@ -158,19 +164,29 @@ private fun randomExpr(random: Random, depth: Int): Expr {
     fun sub() = randomExpr(random, depth - 1)
     return when (random.nextInt(11)) {
         0 -> randomLeaf(random)
+
         1 -> Binary(listOf(BinaryOp.OR, BinaryOp.AND)[random.nextInt(2)], sub(), sub())
+
         2 -> Binary(
             listOf(BinaryOp.EQ, BinaryOp.NE, BinaryOp.LT, BinaryOp.LE, BinaryOp.GT, BinaryOp.GE)[random.nextInt(6)],
-            sub(), sub(),
+            sub(),
+            sub(),
         )
 
         3 -> Binary(listOf(BinaryOp.ADD, BinaryOp.SUB, BinaryOp.CONCAT)[random.nextInt(3)], sub(), sub())
+
         4 -> Binary(listOf(BinaryOp.MUL, BinaryOp.DIV, BinaryOp.MOD)[random.nextInt(3)], sub(), sub())
+
         5 -> Unary(UnaryOp.NOT, sub())
+
         6 -> Unary(UnaryOp.NEG, sub())
+
         7 -> IsNull(sub(), random.nextBoolean())
+
         8 -> InList(sub(), List(1 + random.nextInt(3)) { sub() }, random.nextBoolean())
+
         9 -> Between(sub(), sub(), sub(), random.nextBoolean())
+
         else -> Like(sub(), sub(), random.nextBoolean())
     }
 }
@@ -248,7 +264,9 @@ class SqlRobustnessTest :
                             }.toMutableList()
                         when (random.nextInt(4)) {
                             0 -> pieces.removeAt(random.nextInt(pieces.size))
+
                             1 -> pieces.add(random.nextInt(pieces.size), pieces[random.nextInt(pieces.size)])
+
                             2 -> if (pieces.size > 1) {
                                 val i = random.nextInt(pieces.size - 1)
                                 pieces[i] = pieces[i + 1].also { pieces[i + 1] = pieces[i] }

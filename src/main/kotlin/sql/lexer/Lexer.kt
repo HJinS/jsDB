@@ -7,8 +7,14 @@ import util.requireOrThrow
 import java.math.BigDecimal
 
 private val INVISIBLE_TYPES = setOf(
-    Character.CONTROL, Character.FORMAT, Character.SPACE_SEPARATOR, Character.LINE_SEPARATOR,
-    Character.PARAGRAPH_SEPARATOR, Character.UNASSIGNED, Character.SURROGATE, Character.PRIVATE_USE,
+    Character.CONTROL,
+    Character.FORMAT,
+    Character.SPACE_SEPARATOR,
+    Character.LINE_SEPARATOR,
+    Character.PARAGRAPH_SEPARATOR,
+    Character.UNASSIGNED,
+    Character.SURROGATE,
+    Character.PRIVATE_USE,
 ).map { it.toInt() }.toSet()
 
 class Lexer(private val input: String) {
@@ -34,7 +40,6 @@ class Lexer(private val input: String) {
                 char == '"' -> scanQuotedIdentifier(startPos)
                 else -> scanOperator(startPos)
             }
-
         }
     }
 
@@ -88,7 +93,6 @@ class Lexer(private val input: String) {
                 continue
             }
             break
-
         }
     }
 
@@ -96,8 +100,11 @@ class Lexer(private val input: String) {
         while (isIdentPart(cursor.current)) cursor.advance()
         val text = cursor.slice(start)
         val type = TokenType.keywordOf(text)
-        if (type != null) emit(type, start)
-        else emit(TokenType.IDENTIFIER, start, text.lowercase())
+        if (type != null) {
+            emit(type, start)
+        } else {
+            emit(TokenType.IDENTIFIER, start, text.lowercase())
+        }
     }
 
     private fun scanNumber(start: Int) {
@@ -114,7 +121,9 @@ class Lexer(private val input: String) {
                 while (cursor.current.isDigit()) cursor.advance()
             }
         }
-        if ((cursor.current == 'e' || cursor.current == 'E') && (cursor[1].isDigit() || (cursor[1] in "+-" && cursor[2].isDigit()))) {
+        if ((cursor.current == 'e' || cursor.current == 'E') &&
+            (cursor[1].isDigit() || (cursor[1] in "+-" && cursor[2].isDigit()))
+        ) {
             isDecimal = true
             cursor.advance(if (cursor[1] in "+-") 2 else 1)
             while (cursor.current.isDigit()) cursor.advance()
@@ -126,14 +135,18 @@ class Lexer(private val input: String) {
             )
         }
         val text = cursor.slice(start)
-        if (isDecimal) emit(TokenType.DECIMAL, start, BigDecimal(text))
-        else emit(
-            TokenType.INTEGER, start,
-            text.toLongOrNull() ?: throw SqlSyntaxException(
-                ErrorCode.NUMBER_OUT_OF_RANGE,
-                SyntaxErrorDetail("integer literal '$text' is out of range", start),
-            ),
-        )
+        if (isDecimal) {
+            emit(TokenType.DECIMAL, start, BigDecimal(text))
+        } else {
+            emit(
+                TokenType.INTEGER,
+                start,
+                text.toLongOrNull() ?: throw SqlSyntaxException(
+                    ErrorCode.NUMBER_OUT_OF_RANGE,
+                    SyntaxErrorDetail("integer literal '$text' is out of range", start),
+                ),
+            )
+        }
     }
 
     private fun scanQuotedIdentifier(start: Int) {
@@ -153,7 +166,7 @@ class Lexer(private val input: String) {
                     errorCode,
                     SyntaxErrorDetail(
                         "unterminated ${if (type == TokenType.STRING) "string literal" else "quoted identifier"}",
-                        start
+                        start,
                     ),
                 )
             }
@@ -185,27 +198,40 @@ class Lexer(private val input: String) {
         cursor.advance()
         val type: TokenType? = when (char) {
             '(' -> TokenType.LPAREN
+
             ')' -> TokenType.RPAREN
+
             ',' -> TokenType.COMMA
+
             ';' -> TokenType.SEMICOLON
+
             '.' -> TokenType.DOT
+
             '*' -> TokenType.STAR
+
             '+' -> TokenType.PLUS
+
             '-' -> TokenType.MINUS
+
             '/' -> TokenType.SLASH
+
             '%' -> TokenType.PERCENT
+
             '=' -> TokenType.EQ
+
             '<' -> {
                 val char = cursor.current
-                when(char){
+                when (char) {
                     '=' -> {
                         cursor.advance()
                         TokenType.LE
                     }
+
                     '>' -> {
                         cursor.advance()
                         TokenType.NE
                     }
+
                     else -> TokenType.LT
                 }
             }
@@ -220,12 +246,18 @@ class Lexer(private val input: String) {
             }
 
             '!' -> if (cursor.current == '=') {
-                cursor.advance(); TokenType.NE
-            } else null
+                cursor.advance()
+                TokenType.NE
+            } else {
+                null
+            }
 
             '|' -> if (cursor.current == '|') {
-                cursor.advance(); TokenType.CONCAT
-            } else null
+                cursor.advance()
+                TokenType.CONCAT
+            } else {
+                null
+            }
 
             else -> null
         }

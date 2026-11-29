@@ -4,8 +4,8 @@ import exception.SqlSyntaxException
 import helper.shouldThrowCode
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
-import java.math.BigDecimal
 import util.ErrorCode
+import java.math.BigDecimal
 
 class LexerEdgeCasesTest :
     BehaviorSpec({
@@ -21,13 +21,23 @@ class LexerEdgeCasesTest :
             `when`("keywords touch punctuation") {
                 then("every piece is still its own token") {
                     types("SELECT*FROM t") shouldBe listOf(
-                        TokenType.SELECT, TokenType.STAR, TokenType.FROM, TokenType.IDENTIFIER, TokenType.EOF
+                        TokenType.SELECT,
+                        TokenType.STAR,
+                        TokenType.FROM,
+                        TokenType.IDENTIFIER,
+                        TokenType.EOF,
                     )
                     types("a,b") shouldBe listOf(
-                        TokenType.IDENTIFIER, TokenType.COMMA, TokenType.IDENTIFIER, TokenType.EOF
+                        TokenType.IDENTIFIER,
+                        TokenType.COMMA,
+                        TokenType.IDENTIFIER,
+                        TokenType.EOF,
                     )
                     types("(a)") shouldBe listOf(
-                        TokenType.LPAREN, TokenType.IDENTIFIER, TokenType.RPAREN, TokenType.EOF
+                        TokenType.LPAREN,
+                        TokenType.IDENTIFIER,
+                        TokenType.RPAREN,
+                        TokenType.EOF,
                     )
                 }
             }
@@ -35,20 +45,20 @@ class LexerEdgeCasesTest :
             `when`("strings and operators are glued") {
                 then("they split at the quote and at the operator") {
                     types("'a'||'b'") shouldBe
-                            listOf(TokenType.STRING, TokenType.CONCAT, TokenType.STRING, TokenType.EOF)
+                        listOf(TokenType.STRING, TokenType.CONCAT, TokenType.STRING, TokenType.EOF)
                     types("x=-1") shouldBe listOf(
                         TokenType.IDENTIFIER,
                         TokenType.EQ,
                         TokenType.MINUS,
                         TokenType.INTEGER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                     types("a<>-1") shouldBe listOf(
                         TokenType.IDENTIFIER,
                         TokenType.NE,
                         TokenType.MINUS,
                         TokenType.INTEGER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                 }
             }
@@ -58,7 +68,9 @@ class LexerEdgeCasesTest :
                     types("a'b'") shouldBe listOf(TokenType.IDENTIFIER, TokenType.STRING, TokenType.EOF)
                     types("a\"b\"") shouldBe listOf(TokenType.IDENTIFIER, TokenType.QUOTED_IDENTIFIER, TokenType.EOF)
                     types("\"a\" \"b\"") shouldBe listOf(
-                        TokenType.QUOTED_IDENTIFIER, TokenType.QUOTED_IDENTIFIER, TokenType.EOF
+                        TokenType.QUOTED_IDENTIFIER,
+                        TokenType.QUOTED_IDENTIFIER,
+                        TokenType.EOF,
                     )
                 }
             }
@@ -66,8 +78,12 @@ class LexerEdgeCasesTest :
             `when`("names are dotted") {
                 then("each dot is a DOT token") {
                     types("a.b.c") shouldBe listOf(
-                        TokenType.IDENTIFIER, TokenType.DOT, TokenType.IDENTIFIER,
-                        TokenType.DOT, TokenType.IDENTIFIER, TokenType.EOF,
+                        TokenType.IDENTIFIER,
+                        TokenType.DOT,
+                        TokenType.IDENTIFIER,
+                        TokenType.DOT,
+                        TokenType.IDENTIFIER,
+                        TokenType.EOF,
                     )
                 }
             }
@@ -77,16 +93,26 @@ class LexerEdgeCasesTest :
             `when`("a number has a trailing dot, doubled dots or two decimal points") {
                 then("the dot only joins a number when a digit follows it") {
                     types("1..2") shouldBe listOf(
-                        TokenType.INTEGER, TokenType.DOT, TokenType.DECIMAL, TokenType.EOF
+                        TokenType.INTEGER,
+                        TokenType.DOT,
+                        TokenType.DECIMAL,
+                        TokenType.EOF,
                     )
                     types("1.e5") shouldBe listOf(
-                        TokenType.INTEGER, TokenType.DOT, TokenType.IDENTIFIER, TokenType.EOF
+                        TokenType.INTEGER,
+                        TokenType.DOT,
+                        TokenType.IDENTIFIER,
+                        TokenType.EOF,
                     )
                     tokens("1.5.2").map { it.type } shouldBe listOf(
-                        TokenType.DECIMAL, TokenType.DECIMAL, TokenType.EOF
+                        TokenType.DECIMAL,
+                        TokenType.DECIMAL,
+                        TokenType.EOF,
                     )
                     tokens("1.5.2").map { it.value } shouldBe listOf(
-                        BigDecimal("1.5"), BigDecimal(".2"), null
+                        BigDecimal("1.5"),
+                        BigDecimal(".2"),
+                        null,
                     )
                 }
             }
@@ -94,7 +120,8 @@ class LexerEdgeCasesTest :
             `when`("a decimal has leading zeros or very many digits") {
                 then("its value is exact") {
                     tokens("00.50")[0].value shouldBe BigDecimal("0.50")
-                    tokens("123456789012345678901234567890.5")[0].value shouldBe BigDecimal("123456789012345678901234567890.5")
+                    tokens("123456789012345678901234567890.5")[0].value shouldBe
+                        BigDecimal("123456789012345678901234567890.5")
                 }
             }
 
@@ -122,42 +149,42 @@ class LexerEdgeCasesTest :
                         TokenType.LT,
                         TokenType.LT,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                     types("a>>b") shouldBe listOf(
                         TokenType.IDENTIFIER,
                         TokenType.GT,
                         TokenType.GT,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                     types("a==b") shouldBe listOf(
                         TokenType.IDENTIFIER,
                         TokenType.EQ,
                         TokenType.EQ,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                     types("a=>b") shouldBe listOf(
                         TokenType.IDENTIFIER,
                         TokenType.EQ,
                         TokenType.GT,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                     types("a<=>b") shouldBe listOf(
                         TokenType.IDENTIFIER,
                         TokenType.LE,
                         TokenType.GT,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                     types("a<-b") shouldBe listOf(
                         TokenType.IDENTIFIER,
                         TokenType.LT,
                         TokenType.MINUS,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                 }
             }
@@ -182,7 +209,7 @@ class LexerEdgeCasesTest :
                     types("a -- it's \"x\" */ /*\nb") shouldBe listOf(
                         TokenType.IDENTIFIER,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                 }
             }
@@ -194,7 +221,7 @@ class LexerEdgeCasesTest :
                         TokenType.IDENTIFIER,
                         TokenType.MINUS,
                         TokenType.IDENTIFIER,
-                        TokenType.EOF
+                        TokenType.EOF,
                     )
                 }
             }
@@ -239,7 +266,10 @@ class LexerEdgeCasesTest :
 
             `when`("a Korean name is used") {
                 then("it is an identifier, and an emoji outside a string is an unexpected character") {
-                    tokens("_한글2")[0].let { it.type shouldBe TokenType.IDENTIFIER; it.value shouldBe "_한글2" }
+                    tokens("_한글2")[0].let {
+                        it.type shouldBe TokenType.IDENTIFIER
+                        it.value shouldBe "_한글2"
+                    }
                     error("a 😀", ErrorCode.UNEXPECTED_CHARACTER, 2)
                 }
             }
@@ -281,17 +311,19 @@ class LexerEdgeCasesTest :
             `when`("the character looks like a space or like nothing") {
                 then("it is shown by its code point, so it can be found") {
                     val cases = mapOf(
-                        " " to "U+00A0", // non-breaking space, the classic copy-paste culprit
-                        "　" to "U+3000", // ideographic space
-                        "​" to "U+200B", // zero-width space
-                        "﻿" to "U+FEFF", // byte order mark
+                        // Escapes, not the raw characters: formatters (ktlint) silently drop a literal U+FEFF.
+                        "\u00A0" to "U+00A0", // non-breaking space, the classic copy-paste culprit
+                        "\u3000" to "U+3000", // ideographic space
+                        "\u200B" to "U+200B", // zero-width space
+                        "\uFEFF" to "U+FEFF", // byte order mark
                         "\u000B" to "U+000B", // vertical tab
                         "\u000C" to "U+000C", // form feed
                         "\u0001" to "U+0001",
                         "\u0000" to "U+0000",
                     )
                     for ((character, shown) in cases) {
-                        messageOf("a $character b") shouldBe "[42601/UNEXPECTED_CHARACTER] at offset 2: unexpected character $shown"
+                        messageOf("a $character b") shouldBe
+                            "[42601/UNEXPECTED_CHARACTER] at offset 2: unexpected character $shown"
                     }
                 }
             }

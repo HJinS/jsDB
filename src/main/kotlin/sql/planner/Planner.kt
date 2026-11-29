@@ -15,10 +15,7 @@ import util.requireOrThrow
  * Turns a bound statement into a [Plan] for one table: [schema] is its column layout and [indexes] every index on it
  * (primary included; see `Table.indexes`).
  */
-class Planner(
-    private val schema: RowSchema,
-    private val indexes: List<IndexRow>,
-) {
+class Planner(private val schema: RowSchema, private val indexes: List<IndexRow>) {
     /**
      * Plans a whole SELECT. [where] is [select]'s WHERE already bound (the binder runs before the planner), so
      * `select.where` itself is not looked at. The column list isn't either: projection is the executor's job.
@@ -67,7 +64,7 @@ class Planner(
                     reason = "$keyword must not be negative (got $value)",
                     entityType = EntityType.TABLE,
                     entityName = table,
-                )
+                ),
             )
         }
         return value.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -109,5 +106,4 @@ class Planner(
 
         return plan
     }
-
 }

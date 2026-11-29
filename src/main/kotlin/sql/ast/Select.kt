@@ -14,5 +14,5 @@ data class Select(
     val where: Expr?,
     val orderBy: List<OrderItem>,
     val limit: Long?,
-    val offset: Long?
+    val offset: Long?,
 ) : Statement

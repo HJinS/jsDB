@@ -8,8 +8,6 @@ import util.ErrorCode
  * invariant violation (corrupt trace stack, invalid bytes, wrong node type), never something a
  * caller's query could trigger through normal use. Which failure it is, is told by [code].
  * */
-class IndexException(
-    override val code: ErrorCode,
-    override val detail: EngineErrorDetail,
-    cause: Throwable? = null,
-) : RuntimeException(detail.toMessage(code), cause), CodedException
+class IndexException(override val code: ErrorCode, override val detail: EngineErrorDetail, cause: Throwable? = null) :
+    RuntimeException(detail.toMessage(code), cause),
+    CodedException

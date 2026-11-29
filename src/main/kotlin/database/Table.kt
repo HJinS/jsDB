@@ -66,14 +66,14 @@ class Table(
                     SQLErrorDetail(
                         entityType = EntityType.COLUMN,
                         tableName = primaryIndex.metadata.tableName,
-                        columnNames = violatedColumns
-                    )
+                        columnNames = violatedColumns,
+                    ),
                 )
             }
             val primaryTree = primaryIndex.btree
             val primaryKey = primaryIndex.extractKey(row)
             val primarySerialized = primaryIndex.keySerializer.serialize(primaryKey)
-            if (primaryTree.search(primarySerialized) != null)
+            if (primaryTree.search(primarySerialized) != null) {
                 throw TableException(
                     ErrorCode.UNIQUE_VIOLATION,
                     SQLErrorDetail(
@@ -81,8 +81,9 @@ class Table(
                         entityName = primaryIndex.metadata.indexName,
                         tableName = primaryIndex.metadata.tableName,
                         columnNames = primaryIndex.columnNames,
-                    )
+                    ),
                 )
+            }
 
             for ((_, handle) in secondaryIndexes) {
                 val indexKey = handle.extractKey(row)
@@ -95,7 +96,7 @@ class Table(
                             entityName = handle.metadata.indexName,
                             tableName = handle.metadata.tableName,
                             columnNames = handle.columnNames,
-                        )
+                        ),
                     )
                 }
             }
@@ -199,7 +200,7 @@ class Table(
                     reason = "LIMIT must not be negative (got $limit)",
                     entityType = EntityType.TABLE,
                     entityName = primaryIndex.metadata.tableName,
-                )
+                ),
             )
         }
         requireOrThrow(offset == null || offset >= 0) {
@@ -209,7 +210,7 @@ class Table(
                     reason = "OFFSET must not be negative (got $offset)",
                     entityType = EntityType.TABLE,
                     entityName = primaryIndex.metadata.tableName,
-                )
+                ),
             )
         }
         readLock.withLock {
@@ -249,13 +250,14 @@ class Table(
                 generateSequence { currentCursor.step() }
                     .takeWhile { (currentKey, _) ->
                         serializedEndBound == null ||
-                                when (scanDirection) {
-                                    ScanDirection.FORWARD -> Arrays.compareUnsigned(currentKey, serializedEndBound) < 0
-                                    ScanDirection.BACKWARD -> Arrays.compareUnsigned(
-                                        currentKey,
-                                        serializedEndBound
-                                    ) >= 0
-                                }
+                            when (scanDirection) {
+                                ScanDirection.FORWARD -> Arrays.compareUnsigned(currentKey, serializedEndBound) < 0
+
+                                ScanDirection.BACKWARD -> Arrays.compareUnsigned(
+                                    currentKey,
+                                    serializedEndBound,
+                                ) >= 0
+                            }
                     }
                     .let { sequence -> if (filter == null) sequence.drop(offset ?: 0) else sequence }
                     .map { (_, currentValue) -> extractData(index, currentValue) }
@@ -273,11 +275,7 @@ class Table(
      * exclusive reading. Delegates entirely to [selectByRange] — see its doc for why prefix search
      * and range scan are the same mechanism underneath.
      */
-    fun selectByPrefix(
-        indexName: String,
-        prefix: List<Any?>,
-        orderBy: List<ColumnOrder>,
-    ): List<Row> {
+    fun selectByPrefix(indexName: String, prefix: List<Any?>, orderBy: List<ColumnOrder>): List<Row> {
         val bound = Bound(prefix, isInclusive = true)
         return selectByRange(indexName, bound, bound, orderBy)
     }
@@ -355,7 +353,7 @@ class Table(
                     SQLErrorDetail(
                         entityType = EntityType.ROW,
                         tableName = primaryIndex.metadata.tableName,
-                    )
+                    ),
                 )
             checkUniqueness(listOf(oldRow to newRow))
 
@@ -438,7 +436,9 @@ class Table(
                 catchCode(
                     ErrorCode.ROW_NOT_FOUND,
                     onCaught = {
-                        logger.debug { "updateWhere: row already deleted by another thread, skipped (table=${primaryIndex.metadata.tableName}, key=$key)" }
+                        logger.debug {
+                            "updateWhere: row already deleted by another thread, skipped (table=${primaryIndex.metadata.tableName}, key=$key)"
+                        }
                     },
                 ) {
                     updateRow(key, newRow)
@@ -468,7 +468,7 @@ class Table(
                         SQLErrorDetail(
                             entityType = EntityType.ROW,
                             tableName = primaryIndex.metadata.tableName,
-                        )
+                        ),
                     )
             for ((_, handle) in secondaryIndexes) {
                 val indexKey = handle.extractKey(oldRow)
@@ -511,7 +511,7 @@ class Table(
         indexName: String,
         lowerBound: Bound<List<Any?>>,
         upperBound: Bound<List<Any?>>,
-        filter: ((Row) -> Boolean)? = null
+        filter: ((Row) -> Boolean)? = null,
     ): Int {
         readLock.withLock {
             val targetRows = selectByRange(indexName, lowerBound, upperBound, emptyList(), filter, null, null)
@@ -521,7 +521,9 @@ class Table(
                 catchCode(
                     ErrorCode.ROW_NOT_FOUND,
                     onCaught = {
-                        logger.debug { "deleteWhere: row already deleted by another thread, skipped (table=${primaryIndex.metadata.tableName}, key=$key)" }
+                        logger.debug {
+                            "deleteWhere: row already deleted by another thread, skipped (table=${primaryIndex.metadata.tableName}, key=$key)"
+                        }
                     },
                 ) {
                     deleteRow(key)
@@ -570,38 +572,37 @@ class Table(
         direction: ScanDirection,
         isInclusive: Boolean,
         isStart: Boolean,
-    ): ByteArray? =
-        when (isStart) {
-            true ->
-                when (isInclusive) {
-                    true ->
-                        when (direction) {
-                            ScanDirection.FORWARD -> keySerializer.serialize(bound)
-                            ScanDirection.BACKWARD -> keySerializer.serializeUpper(bound)
-                        }
+    ): ByteArray? = when (isStart) {
+        true ->
+            when (isInclusive) {
+                true ->
+                    when (direction) {
+                        ScanDirection.FORWARD -> keySerializer.serialize(bound)
+                        ScanDirection.BACKWARD -> keySerializer.serializeUpper(bound)
+                    }
 
-                    false ->
-                        when (direction) {
-                            ScanDirection.FORWARD -> keySerializer.serializeUpper(bound)
-                            ScanDirection.BACKWARD -> keySerializer.serialize(bound)
-                        }
-                }
+                false ->
+                    when (direction) {
+                        ScanDirection.FORWARD -> keySerializer.serializeUpper(bound)
+                        ScanDirection.BACKWARD -> keySerializer.serialize(bound)
+                    }
+            }
 
-            false ->
-                when (isInclusive) {
-                    true ->
-                        when (direction) {
-                            ScanDirection.FORWARD -> keySerializer.serializeUpper(bound)
-                            ScanDirection.BACKWARD -> keySerializer.serialize(bound)
-                        }
+        false ->
+            when (isInclusive) {
+                true ->
+                    when (direction) {
+                        ScanDirection.FORWARD -> keySerializer.serializeUpper(bound)
+                        ScanDirection.BACKWARD -> keySerializer.serialize(bound)
+                    }
 
-                    false ->
-                        when (direction) {
-                            ScanDirection.FORWARD -> keySerializer.serialize(bound)
-                            ScanDirection.BACKWARD -> keySerializer.serializeUpper(bound)
-                        }
-                }
-        }
+                false ->
+                    when (direction) {
+                        ScanDirection.FORWARD -> keySerializer.serialize(bound)
+                        ScanDirection.BACKWARD -> keySerializer.serializeUpper(bound)
+                    }
+            }
+    }
 
     /**
      * Splits ([lower], [upper]) into (seek-side, stop-side) for this [direction].
@@ -634,10 +635,7 @@ class Table(
      * exactly, for any combination of inclusive/ exclusive at that position. A plain value
      * comparison is already correct.
      */
-    private fun resolveEqualPrefixLen(
-        lowerBound: Bound<List<Any?>>,
-        upperBound: Bound<List<Any?>>,
-    ): Int =
+    private fun resolveEqualPrefixLen(lowerBound: Bound<List<Any?>>, upperBound: Bound<List<Any?>>): Int =
         (lowerBound.value ?: emptyList())
             .zip(upperBound.value ?: emptyList())
             .takeWhile { (l, u) -> l == u }
@@ -678,7 +676,7 @@ class Table(
                     entityType = EntityType.INDEX_KEY_COLUMN,
                     reason = "orderBy가 index의범위 컬럼 개수보다 많음",
                     columnNames = orderBy.map { it.name },
-                )
+                ),
             )
         }
 
@@ -692,7 +690,7 @@ class Table(
                     entityType = EntityType.INDEX_KEY_COLUMN,
                     reason = "orderBy는 index의 범위 컬럼 맨 앞부터 순서대로 지정해야 함(중간 생략 불가)",
                     columnNames = orderBy.map { it.name },
-                )
+                ),
             )
         }
 
@@ -701,7 +699,9 @@ class Table(
 
         return when {
             allMatch -> ScanDirection.FORWARD
+
             allReversed -> ScanDirection.BACKWARD
+
             else ->
                 throw TableException(
                     ErrorCode.UNSUPPORTED_SORT_DIRECTION,
@@ -709,7 +709,7 @@ class Table(
                         entityType = EntityType.INDEX_KEY_COLUMN,
                         reason = "인덱스 선언과 일부만 일치하는 정렬 방향은 지원하지 않음",
                         columnNames = paired.map { (col, _) -> col.name },
-                    )
+                    ),
                 )
         }
     }
@@ -719,21 +719,21 @@ class Table(
      * scan by primary key (`WHERE id BETWEEN ...`) is a perfectly normal request, it's just that
      * the primary index isn't one of the entries in [secondaryIndexes].
      */
-    private fun resolveIndex(indexName: String): IndexHandle {
-        return secondaryIndexes[indexName]
-            ?: run {
-                if (primaryIndex.metadata.indexName == indexName) primaryIndex
-                else
-                    throw TableException(
-                        ErrorCode.UNDEFINED_INDEX,
-                        SQLErrorDetail(
-                            entityType = EntityType.INDEX,
-                            entityName = indexName,
-                            tableName = primaryIndex.metadata.tableName,
-                        )
-                    )
+    private fun resolveIndex(indexName: String): IndexHandle = secondaryIndexes[indexName]
+        ?: run {
+            if (primaryIndex.metadata.indexName == indexName) {
+                primaryIndex
+            } else {
+                throw TableException(
+                    ErrorCode.UNDEFINED_INDEX,
+                    SQLErrorDetail(
+                        entityType = EntityType.INDEX,
+                        entityName = indexName,
+                        tableName = primaryIndex.metadata.tableName,
+                    ),
+                )
             }
-    }
+        }
 
     /**
      * Turns a raw value read from [index]'s btree into a [Row].
@@ -759,7 +759,7 @@ class Table(
                             entityName = index.metadata.indexName,
                             tableName = primaryIndex.metadata.tableName,
                             reason = "secondary index가 가리키는 primary key가 primary tree에 존재하지 않음",
-                        )
+                        ),
                     )
             } else {
                 value
@@ -784,7 +784,7 @@ class Table(
                     entityType = EntityType.COLUMN,
                     tableName = primaryIndex.metadata.tableName,
                     columnNames = violatedColumns,
-                )
+                ),
             )
         }
         val oldPkKeySerialized = primaryIndex.keySerializer.serialize(key)
@@ -798,7 +798,7 @@ class Table(
                     entityType = EntityType.PRIMARY_KEY,
                     tableName = primaryIndex.metadata.tableName,
                     columnNames = primaryIndex.columnNames,
-                )
+                ),
             )
         }
     }
@@ -826,8 +826,8 @@ class Table(
                 if (oldKeySerialized.contentEquals(newKeySerialized)) continue
                 requireOrThrow(
                     claimedKeys.add(ByteBuffer.wrap(newKeySerialized)) && handle.btree.search(
-                        newKeySerialized
-                    ) == null
+                        newKeySerialized,
+                    ) == null,
                 ) {
                     TableException(
                         ErrorCode.UNIQUE_VIOLATION,
@@ -836,11 +836,10 @@ class Table(
                             entityName = handle.metadata.indexName,
                             tableName = handle.metadata.tableName,
                             columnNames = handle.columnNames,
-                        )
+                        ),
                     )
                 }
             }
         }
     }
-
 }

@@ -7,16 +7,17 @@ import sql.ast.Select
 import sql.ast.SelectItem
 import sql.lexer.TokenType
 
-internal class SelectParser(
-    private val cursor: TokenCursor,
-    private val expressions: ExpressionParser,
-) : StatementParser {
+internal class SelectParser(private val cursor: TokenCursor, private val expressions: ExpressionParser) :
+    StatementParser {
 
     override fun parse(): Select {
         cursor.expect(TokenType.SELECT, "SELECT")
         val columns: List<SelectItem> =
-            if (cursor.match(TokenType.STAR)) listOf(AllColumns)
-            else cursor.commaSeparated { ExprItem(expressions.parse()) }
+            if (cursor.match(TokenType.STAR)) {
+                listOf(AllColumns)
+            } else {
+                cursor.commaSeparated { ExprItem(expressions.parse()) }
+            }
         cursor.expect(TokenType.FROM, "FROM")
         val table = cursor.expectIdentifier()
         val where = expressions.parseWhereClause()

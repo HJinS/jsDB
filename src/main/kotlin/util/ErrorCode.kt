@@ -44,6 +44,7 @@ enum class ErrorCode(val sqlState: String) {
     UNDEFINED_OBJECT("42704"),
 
     // --- catalog.CatalogManager ---
+
     /** A catalog row doesn't match its schema - under normal operation this can't happen; it means the stored data itself is corrupted. */
     CORRUPTED_ROW("XX000"),
 
@@ -64,8 +65,10 @@ enum class ErrorCode(val sqlState: String) {
     NESTING_TOO_DEEP("54001"),
 
     // --- sql.expr: binding a parsed expression against a table's schema ---
+
     /** An operand has the wrong kind of type (e.g. comparing a number to a string, or a value where a condition belongs). */
     DATATYPE_MISMATCH("42804"),
+
     /** The expression is valid SQL but this engine doesn't evaluate it yet (LIKE, arithmetic, concatenation, unary minus). */
     FEATURE_NOT_SUPPORTED("0A000"),
 
@@ -80,6 +83,7 @@ enum class ErrorCode(val sqlState: String) {
     INVALID_UUID_LENGTH("XX000"),
     INVALID_TRACE_OBJECT("XX000"),
     LEAF_NODE_NOT_FOUND("XX000"),
+
     /** A write kept finding a sibling leaf latched by someone else and gave up retrying (#84) - no real contention lasts that long, so this points at a leaked latch or pin. */
     SIBLING_LOCK_RETRY_EXHAUSTED("XX000"),
 

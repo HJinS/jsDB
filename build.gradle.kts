@@ -6,10 +6,12 @@ plugins {
     kotlin("plugin.serialization") version kotlinVersion
     application
     id("org.jetbrains.kotlinx.kover") version "0.9.9"
+    id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
+    id("dev.detekt") version "2.0.0-alpha.6"
 }
 
 java {
-    toolchain{
+    toolchain {
         languageVersion.set(JavaLanguageVersion.of(25))
     }
 }
@@ -48,12 +50,19 @@ tasks.withType<Test>().configureEach {
     systemProperty("kotest.framework.parallelism", (Runtime.getRuntime().availableProcessors() - 1).coerceAtLeast(1))
     jvmArgs("-XX:+EnableDynamicAgentLoading")
     systemProperty("net.bytebuddy.experimental", "true")
-    testLogging { events("passed", "failed"); showStandardStreams = true }
-    afterSuite(KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-        if (desc.parent == null) {
-            println("\nTest Results: ${result.resultType} (${result.testCount} tests, ${result.successfulTestCount} passed, ${result.failedTestCount} failed, ${result.skippedTestCount} skipped)")
-        }
-    }))
+    testLogging {
+        events("passed", "failed")
+        showStandardStreams = true
+    }
+    afterSuite(
+        KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
+            if (desc.parent == null) {
+                println(
+                    "\nTest Results: ${result.resultType} (${result.testCount} tests, ${result.successfulTestCount} passed, ${result.failedTestCount} failed, ${result.skippedTestCount} skipped)",
+                )
+            }
+        }),
+    )
 }
 
 kotlin {
@@ -66,8 +75,17 @@ kotlin {
     }
 }
 
-
-
 application {
     mainClass.set("MainKt")
+}
+
+// --- Lint: the project's rules live in .editorconfig (ktlint) and config/detekt/detekt.yml, not in any editor ---
+ktlint {
+    version.set("1.8.0")
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    config.setFrom(files("config/detekt/detekt.yml"))
+    baseline = file("config/detekt/baseline.xml")
 }

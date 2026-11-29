@@ -1,16 +1,15 @@
 package storageEngine.page
 
 import config.IndexConfig
-import util.ErrorCode
-import util.decodeVarInt
-import util.encodeVarInt
 import exception.StorageEngineException
 import util.EngineErrorDetail
+import util.ErrorCode
 import util.INVALID_PAGE_ID
 import util.PageHeaderOffset
+import util.decodeVarInt
+import util.encodeVarInt
 import java.nio.ByteBuffer
 import java.util.Arrays
-
 
 /**
  *
@@ -49,7 +48,7 @@ import java.util.Arrays
  * leftSiblingPageId
  * - Leaf: left sibling.
  * - Internal: leftmost child (see [Page.leftMostChildPageId]).
- * - Freed page: free-list "next" pointer (see [storageEngine.FreeSpaceManager]). 
+ * - Freed page: free-list "next" pointer (see [storageEngine.FreeSpaceManager]).
  * ```
  * Initial state
  * +-------------------------------------------------+
@@ -84,20 +83,17 @@ import java.util.Arrays
  * +-------------------------------------------------+
  * ```
  * */
-open class SlottedPage(
-    indexConfig: IndexConfig,
-    pageId: Long = INVALID_PAGE_ID,
-    data: ByteBuffer
-): Page(indexConfig, data, pageId){
+open class SlottedPage(indexConfig: IndexConfig, pageId: Long = INVALID_PAGE_ID, data: ByteBuffer) :
+    Page(indexConfig, data, pageId) {
 
     /**
      * Inserts one slot entry `(offset, length)` at [index], shifting every slot from [index]
      * onward one position later first if [index] isn't already past the end (keeps the slot array
      * — hence key order — contiguous and sorted; see [shiftSlot]).
      * */
-    private fun insertSlot(index: Int, offset: Short, length: Short){
+    private fun insertSlot(index: Int, offset: Short, length: Short) {
         val slotLocation = HEADER_SIZE + index * SLOT_SIZE
-        if(index < recordCount){
+        if (index < recordCount) {
             shiftSlot(index, recordCount - index, 1)
         }
         data.putShort(slotLocation, offset)
@@ -108,7 +104,13 @@ open class SlottedPage(
      * Writes one record's raw bytes at [offs
      * - `keyLen | key | valueLen | value`, back-to-back.
      * */
-    private fun insertRecord(offset: Int, key: ByteArray, value: ByteArray, keyLengthEncoded: ByteArray, valueLengthEncoded: ByteArray){
+    private fun insertRecord(
+        offset: Int,
+        key: ByteArray,
+        value: ByteArray,
+        keyLengthEncoded: ByteArray,
+        valueLengthEncoded: ByteArray,
+    ) {
         var insertLocation = offset
         data.put(insertLocation, keyLengthEncoded)
         insertLocation += keyLengthEncoded.size
@@ -127,32 +129,36 @@ open class SlottedPage(
      * - looks up its `(offset, length)` in the slot array, then parses
      * - the `keyLen | key | valueLen | value` layout [insertRecord] wrote.
      *
-     * @throws StorageEngineException ([ErrorCode.SLOT_OUT_OF_BOUND]) if [slotId] is outside `0..<recordCount`, or 
+     * @throws StorageEngineException ([ErrorCode.SLOT_OUT_OF_BOUND]) if [slotId] is outside `0..<recordCount`, or
      * if the slot's `length` is 0 — a slot number that's structurally in range but was never actually written.
      * - (bounds check added in BUG-019, see `history/bugs/`)
 
      * */
-    fun getData(slotId: Int): Pair<ByteArray, ByteArray>{
-        if(slotId !in 0..<recordCount)
-            throw StorageEngineException(ErrorCode.SLOT_OUT_OF_BOUND,
+    fun getData(slotId: Int): Pair<ByteArray, ByteArray> {
+        if (slotId !in 0..<recordCount) {
+            throw StorageEngineException(
+                ErrorCode.SLOT_OUT_OF_BOUND,
                 EngineErrorDetail(
                     pageId = pageId,
                     pageType = type,
-                    reason = "No more data. slotID: $slotId"
-                )
+                    reason = "No more data. slotID: $slotId",
+                ),
             )
+        }
         val slotLocation = HEADER_SIZE + slotId * SLOT_SIZE
         val offset = data.getShort(slotLocation)
         val length = data.getShort(slotLocation + 2)
 
-        if(length.toInt() == 0)
-            throw StorageEngineException(ErrorCode.SLOT_OUT_OF_BOUND,
+        if (length.toInt() == 0) {
+            throw StorageEngineException(
+                ErrorCode.SLOT_OUT_OF_BOUND,
                 EngineErrorDetail(
                     pageId = pageId,
                     pageType = type,
-                    reason = "No more data. slotID: $slotId"
-                )
+                    reason = "No more data. slotID: $slotId",
+                ),
             )
+        }
         // Extract the actual data using the slot info.
         // Note: this is a half-open range.
         val tempBuffer = data.duplicate()
@@ -172,8 +178,8 @@ open class SlottedPage(
 
         val value = recordData.slice(
             keyLengthByteLen + keyLength + valueLengthByteLen
-                    until
-                    keyLengthByteLen + keyLength + valueLengthByteLen + valueLength
+                until
+                keyLengthByteLen + keyLength + valueLengthByteLen + valueLength,
         ).toByteArray()
         return key to value
     }
@@ -184,7 +190,7 @@ open class SlottedPage(
      *
      * @return [slotId] itself, echoed back for chaining (matches [insertData]'s return contract).
      * */
-    fun updateData(slotId: Int, key: ByteArray, value: ByteArray): Int{
+    fun updateData(slotId: Int, key: ByteArray, value: ByteArray): Int {
         deleteData(slotId)
         return insertData(slotId, key, value)
     }
@@ -210,10 +216,10 @@ open class SlottedPage(
      * @return The matching slot index, or `-(insertionPoint + 1)` if [key] isn't present
      * - Kotlin/Java `Collections.binarySearch` convention.
      * */
-    fun binarySearch(key: ByteArray): Int{
+    fun binarySearch(key: ByteArray): Int {
         var low = 0
         var high = recordCount - 1
-        while(low <= high) {
+        while (low <= high) {
             val mid = (high + low) / 2
             val midKey = getData(mid).first
             val compareResult = Arrays.compareUnsigned(key, midKey)
@@ -237,7 +243,7 @@ open class SlottedPage(
      * */
     private fun shiftSlot(src: Int, srcLength: Int, shiftLength: Int): Int {
         if (shiftLength == 0 || srcLength <= 0) return -1
-        
+
         try {
             val srcOffset = HEADER_SIZE + (src * SLOT_SIZE)
             val srcLengthByte = srcLength * SLOT_SIZE
@@ -252,12 +258,14 @@ open class SlottedPage(
             writeView.position(dstOffset)
             writeView.put(temp)
         } catch (e: Exception) {
-            throw StorageEngineException(ErrorCode.SLOT_SHIFT,
+            throw StorageEngineException(
+                ErrorCode.SLOT_SHIFT,
                 EngineErrorDetail(
                     pageId = pageId,
                     pageType = type,
-                    reason = "Invalid shift count."
-                ), e
+                    reason = "Invalid shift count.",
+                ),
+                e,
             )
         }
         return src
@@ -282,13 +290,15 @@ open class SlottedPage(
 
         if (freeSpace < needed) {
             compaction()
-            if (freeSpace < needed)
-                throw StorageEngineException(ErrorCode.PAGE_FULL,
+            if (freeSpace < needed) {
+                throw StorageEngineException(
+                    ErrorCode.PAGE_FULL,
                     EngineErrorDetail(
                         pageId = pageId,
-                        reason = "Page full maybe too large record data: $totalDataLength"
-                    )
+                        reason = "Page full maybe too large record data: $totalDataLength",
+                    ),
                 )
+            }
         }
 
         // 4. [Write data] Move the FreeSpace pointer and write the data.
@@ -317,10 +327,10 @@ open class SlottedPage(
      *
      * @return The key and value that were stored at [slotId].
      * */
-    fun deleteData(slotId: Int): Pair<ByteArray, ByteArray>{
+    fun deleteData(slotId: Int): Pair<ByteArray, ByteArray> {
         val (key, value) = getData(slotId)
-        if(slotId < recordCount - 1){
-            shiftSlot(slotId+1, recordCount -  (slotId + 1), -1)
+        if (slotId < recordCount - 1) {
+            shiftSlot(slotId + 1, recordCount - (slotId + 1), -1)
         }
         decreaseRecordCount()
         return key to value
@@ -342,18 +352,18 @@ open class SlottedPage(
      * 2. Read data at the read pointer and move it to the write pointer.
      * 3. Update the slot's offset.
      * */
-    fun compaction(){
+    fun compaction() {
         val slotArrayEndBytes = data.getShort(PageHeaderOffset.FREE_SPACE_START.offset).toInt()
         var slotArrayStartBytes = HEADER_SIZE
         val slotArrayTemp = mutableListOf<Triple<Int, Int, Int>>()
 
         var slotNumber = 0
         // Load the slot array data into memory.
-        while(slotArrayStartBytes < slotArrayEndBytes){
+        while (slotArrayStartBytes < slotArrayEndBytes) {
             var offset = data.getShort(slotArrayStartBytes).toInt()
             val length = data.getShort(slotArrayStartBytes + 2).toInt()
-            if(length == 0) offset = 0
-            if(length > 0){
+            if (length == 0) offset = 0
+            if (length > 0) {
                 slotArrayTemp.add(Triple(slotNumber, offset, length))
             }
             slotArrayStartBytes += SLOT_SIZE
@@ -370,15 +380,17 @@ open class SlottedPage(
         // The read pointer uses the offset stored in the slot array data.
 
         var idx = 0
-        while(idx < slotArrayTemp.size){
+        while (idx < slotArrayTemp.size) {
             var totalCopyLength = slotArrayTemp[idx].third
             // Array index of the outermost slot in this contiguous group.
             val copyGroupStartIdx = idx
 
             // Use a while loop to find a run of contiguous slots to copy together in one go.
             // As idx increases, the slot sits further "inward" positionally (since we sorted by offset descending).
-            while(idx+1 < slotArrayTemp.size && slotArrayTemp[idx].second == slotArrayTemp[idx+1].second + slotArrayTemp[idx+1].third){
-                totalCopyLength += slotArrayTemp[idx+1].third
+            while (idx + 1 < slotArrayTemp.size &&
+                slotArrayTemp[idx].second == slotArrayTemp[idx + 1].second + slotArrayTemp[idx + 1].third
+            ) {
+                totalCopyLength += slotArrayTemp[idx + 1].third
                 idx++
             }
 
@@ -405,29 +417,28 @@ open class SlottedPage(
 
             var currentWritePointer = writePointer
             // Update each slot's offset; the slot array's own layout doesn't change.
-            for(idx2 in idx downTo copyGroupStartIdx){
+            for (idx2 in idx downTo copyGroupStartIdx) {
                 val slotIdx = slotArrayTemp[idx2].first
                 data.putShort(HEADER_SIZE + slotIdx * SLOT_SIZE, currentWritePointer.toShort())
                 currentWritePointer += slotArrayTemp[idx2].third
             }
             idx++
-
         }
 
-        data.putShort(PageHeaderOffset.FREE_SPACE_END.offset, (writePointer-1).toShort())
+        data.putShort(PageHeaderOffset.FREE_SPACE_END.offset, (writePointer - 1).toShort())
     }
 
     /**
      * Total bytes an ([key], [value]) insert would need
      * - encoded record bytes plus one slot entry.
      * */
-    fun getRequiredSpace(key: ByteArray, value: ByteArray): Int{
+    fun getRequiredSpace(key: ByteArray, value: ByteArray): Int {
         val keyLengthEncoded = encodeVarInt(key.size)
         val valueLengthEncoded = encodeVarInt(value.size)
         return keyLengthEncoded.size + key.size + valueLengthEncoded.size + value.size + SLOT_SIZE
     }
 
-    companion object{
+    companion object {
         internal const val HEADER_SIZE = 56
         internal const val SLOT_SIZE: Short = 4
     }

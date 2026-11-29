@@ -15,12 +15,11 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.mockk.MockKMatcherScope
 import io.mockk.Runs
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
-import io.mockk.clearMocks
-import java.util.concurrent.locks.ReentrantReadWriteLock
 import schema.Bound
 import schema.ColumnOrder
 import schema.ColumnType
@@ -32,6 +31,7 @@ import schema.Row
 import schema.RowColumn
 import schema.RowSchema
 import util.ErrorCode
+import java.util.concurrent.locks.ReentrantReadWriteLock
 
 class TableTest :
     BehaviorSpec({
@@ -40,57 +40,54 @@ class TableTest :
                 listOf(
                     RowColumn("id", ColumnType.LONG, false, 0),
                     RowColumn("email", ColumnType.STRING, true, null),
-                )
+                ),
             )
 
         val primaryKeySerializer =
             MultiColumnKeySerializer(
-                IndexKeySchema(listOf(IndexColumn("id", ColumnType.LONG, false)))
+                IndexKeySchema(listOf(IndexColumn("id", ColumnType.LONG, false))),
             )
         val primaryValueSerializer = BinaryRowSerializer(rowSchema)
         val secondaryKeySerializer =
             MultiColumnKeySerializer(
-                IndexKeySchema(listOf(IndexColumn("email", ColumnType.STRING, false)))
+                IndexKeySchema(listOf(IndexColumn("email", ColumnType.STRING, false))),
             )
         val secondaryValueSerializer =
             BinaryRowSerializer(RowSchema(listOf(RowColumn("id", ColumnType.LONG, false, 0))))
 
         // mockk matches ByteArray args by reference by default, so every serialized key/value
         // needs a content-based matcher instead of a plain value.
-        fun MockKMatcherScope.eqBytes(expected: ByteArray) =
-            match<ByteArray> { it.contentEquals(expected) }
+        fun MockKMatcherScope.eqBytes(expected: ByteArray) = match<ByteArray> { it.contentEquals(expected) }
 
-        fun primaryHandle(btree: BTree) =
-            IndexHandle(
-                IndexRow(
-                    indexId = 0L,
-                    indexName = "pk_idx",
-                    tableName = "users",
-                    rootPageId = null,
-                    isPrimary = true,
-                    isUnique = true,
-                    keyColumns = listOf(IndexColumn("id", ColumnType.LONG, false)),
-                ),
-                btree,
-                primaryKeySerializer,
-                primaryValueSerializer,
-            )
+        fun primaryHandle(btree: BTree) = IndexHandle(
+            IndexRow(
+                indexId = 0L,
+                indexName = "pk_idx",
+                tableName = "users",
+                rootPageId = null,
+                isPrimary = true,
+                isUnique = true,
+                keyColumns = listOf(IndexColumn("id", ColumnType.LONG, false)),
+            ),
+            btree,
+            primaryKeySerializer,
+            primaryValueSerializer,
+        )
 
-        fun secondaryHandle(btree: BTree, isUnique: Boolean = true) =
-            IndexHandle(
-                IndexRow(
-                    indexId = 1L,
-                    indexName = "email_idx",
-                    tableName = "users",
-                    rootPageId = null,
-                    isPrimary = false,
-                    isUnique = isUnique,
-                    keyColumns = listOf(IndexColumn("email", ColumnType.STRING, false)),
-                ),
-                btree,
-                secondaryKeySerializer,
-                secondaryValueSerializer,
-            )
+        fun secondaryHandle(btree: BTree, isUnique: Boolean = true) = IndexHandle(
+            IndexRow(
+                indexId = 1L,
+                indexName = "email_idx",
+                tableName = "users",
+                rootPageId = null,
+                isPrimary = false,
+                isUnique = isUnique,
+                keyColumns = listOf(IndexColumn("email", ColumnType.STRING, false)),
+            ),
+            btree,
+            secondaryKeySerializer,
+            secondaryValueSerializer,
+        )
 
         // Two free columns (col1 ASC, col2 DESC) so scan-direction resolution actually has
         // something non-trivial to check — the single-column indexes above can't exercise
@@ -109,21 +106,20 @@ class TableTest :
         // throwaway lock of its own is enough; see DataBase for the real shared-lock wiring.
         val testReadLock = ReentrantReadWriteLock().readLock()
 
-        fun compositeHandle(btree: BTree) =
-            IndexHandle(
-                IndexRow(
-                    indexId = 2L,
-                    indexName = "composite_idx",
-                    tableName = "users",
-                    rootPageId = null,
-                    isPrimary = false,
-                    isUnique = false,
-                    keyColumns = compositeKeyColumns,
-                ),
-                btree,
-                compositeKeySerializer,
-                compositeValueSerializer,
-            )
+        fun compositeHandle(btree: BTree) = IndexHandle(
+            IndexRow(
+                indexId = 2L,
+                indexName = "composite_idx",
+                tableName = "users",
+                rootPageId = null,
+                isPrimary = false,
+                isUnique = false,
+                keyColumns = compositeKeyColumns,
+            ),
+            btree,
+            compositeKeySerializer,
+            compositeValueSerializer,
+        )
 
         given("a table with an empty primary index and a unique secondary index") {
             val primaryBtree = mockk<BTree>()
@@ -352,7 +348,7 @@ class TableTest :
                 )
             every {
                 secondaryBtree.search(
-                    eqBytes(secondaryKeySerializer.serialize(listOf("nope@x.com")))
+                    eqBytes(secondaryKeySerializer.serialize(listOf("nope@x.com"))),
                 )
             } returns null
 
@@ -420,7 +416,7 @@ class TableTest :
                     val error = shouldThrowCode<TableException>(ErrorCode.PRIMARY_KEY_UPDATE_NOT_SUPPORTED) {
                         table.updateRow(
                             listOf(1L),
-                            Row(rowSchema, listOf(2L, "a@x.com"))
+                            Row(rowSchema, listOf(2L, "a@x.com")),
                         )
                     }
                 }
@@ -508,7 +504,7 @@ class TableTest :
                 then("the old secondary entry should be deleted and a new one inserted") {
                     verify {
                         secondaryBtree.delete(
-                            eqBytes(secondaryKeySerializer.serialize(listOf("old@x.com")))
+                            eqBytes(secondaryKeySerializer.serialize(listOf("old@x.com"))),
                         )
                     }
                     verify {
@@ -563,7 +559,7 @@ class TableTest :
                 then("the row should be removed from the secondary index using its stored key") {
                     verify {
                         secondaryBtree.delete(
-                            eqBytes(secondaryKeySerializer.serialize(listOf("a@x.com")))
+                            eqBytes(secondaryKeySerializer.serialize(listOf("a@x.com"))),
                         )
                     }
                 }
@@ -592,7 +588,7 @@ class TableTest :
             val entries =
                 listOf(1L, 2L, 3L, 4L).map {
                     primaryKeySerializer.serialize(listOf(it)) to
-                            primaryValueSerializer.serialize(listOf(it, "$it@x.com"))
+                        primaryValueSerializer.serialize(listOf(it, "$it@x.com"))
                 }
             every { cursor.step() } returnsMany entries
             every { cursor.close() } just Runs
@@ -633,13 +629,13 @@ class TableTest :
 
             val entry =
                 primaryKeySerializer.serialize(listOf(2L)) to
-                        primaryValueSerializer.serialize(listOf(2L, "b@x.com"))
+                    primaryValueSerializer.serialize(listOf(2L, "b@x.com"))
             // A row past the upper bound sits right after it in the mocked sequence, so the test
             // can tell "the stop condition actually excluded id = 6" apart from "the cursor just
             // happened to run out of scripted entries on its own".
             val outOfBoundEntry =
                 primaryKeySerializer.serialize(listOf(6L)) to
-                        primaryValueSerializer.serialize(listOf(6L, "f@x.com"))
+                    primaryValueSerializer.serialize(listOf(6L, "f@x.com"))
             every { cursor.step() } returnsMany listOf(entry, outOfBoundEntry, null)
             every { cursor.close() } just Runs
             every { primaryBtree.search(null, ScanDirection.FORWARD, false) } returns cursor
@@ -676,7 +672,7 @@ class TableTest :
             val entries =
                 listOf(1L, 2L).map {
                     primaryKeySerializer.serialize(listOf(it)) to
-                            primaryValueSerializer.serialize(listOf(it, "$it@x.com"))
+                        primaryValueSerializer.serialize(listOf(it, "$it@x.com"))
                 }
             every { cursor.step() } returnsMany (entries + null)
             every { cursor.close() } just Runs
@@ -743,7 +739,7 @@ class TableTest :
 
             val entry =
                 secondaryKeySerializer.serialize(listOf("a@x.com")) to
-                        secondaryValueSerializer.serialize(listOf(1L))
+                    secondaryValueSerializer.serialize(listOf(1L))
             every { cursor.step() } returnsMany listOf(entry, null)
             every { cursor.close() } just Runs
             every {
@@ -789,7 +785,7 @@ class TableTest :
 
             val entry =
                 secondaryKeySerializer.serialize(listOf("a@x.com")) to
-                        secondaryValueSerializer.serialize(listOf(1L))
+                    secondaryValueSerializer.serialize(listOf(1L))
             every { cursor.step() } returns entry
             every { cursor.close() } just Runs
             every {
@@ -949,7 +945,7 @@ class TableTest :
         }
 
         given(
-            "a prefix search that matches several rows with varied trailing column and row data"
+            "a prefix search that matches several rows with varied trailing column and row data",
         ) {
             val primaryBtree = mockk<BTree>()
             val compositeBtree = mockk<BTree>()
@@ -973,7 +969,7 @@ class TableTest :
                 )
             val entries = hits.map { (col2, id, _) ->
                 compositeKeySerializer.serialize(listOf(1L, col2)) to
-                        compositeValueSerializer.serialize(listOf(id))
+                    compositeValueSerializer.serialize(listOf(id))
             }
             // The btree isn't only holding col1 = 1 data — a col1 = 2 row sits right after it in
             // byte order, standing in for "whatever comes next in the real tree". Without this,
@@ -982,7 +978,7 @@ class TableTest :
             val outOfPrefixId = 999L
             val outOfPrefixEntry =
                 compositeKeySerializer.serialize(listOf(2L, 50L)) to
-                        compositeValueSerializer.serialize(listOf(outOfPrefixId))
+                    compositeValueSerializer.serialize(listOf(outOfPrefixId))
             every { cursor.step() } returnsMany (entries + outOfPrefixEntry + null)
             every { cursor.close() } just Runs
             every {
@@ -1005,16 +1001,16 @@ class TableTest :
                 val result = table.selectByPrefix("composite_idx", listOf(1L), emptyList())
 
                 then(
-                    "every row sharing the prefix comes back, each resolved through the primary index"
+                    "every row sharing the prefix comes back, each resolved through the primary index",
                 ) {
                     result.map { it["id"] to it["email"] } shouldBe
-                            listOf(101L to "a@x.com", 102L to "b@x.com", 103L to null)
+                        listOf(101L to "a@x.com", 102L to "b@x.com", 103L to null)
                 }
                 then("the col1 = 2 row that follows the prefix in the tree is excluded") {
                     result.map { it["id"] } shouldNotContain outOfPrefixId
                     verify(exactly = 0) {
                         primaryBtree.search(
-                            eqBytes(primaryKeySerializer.serialize(listOf(outOfPrefixId)))
+                            eqBytes(primaryKeySerializer.serialize(listOf(outOfPrefixId))),
                         )
                     }
                 }
@@ -1074,7 +1070,6 @@ class TableTest :
             clearMocks(cursor)
             every { cursor.step() } returnsMany (entries + null)
             every { cursor.close() } just Runs
-
 
             `when`("scanning with limit 10 and offset 20") {
                 val result =
@@ -1232,7 +1227,6 @@ class TableTest :
                     result.isEmpty() shouldBe false
                     result.size shouldBe 1
                 }
-
             }
 
             `when`("scanning with negative limit, no offset") {
@@ -1271,7 +1265,6 @@ class TableTest :
                 }
             }
 
-
             clearMocks(cursor)
             val descendingEntries = (entryCount downTo 1L).map {
                 primaryKeySerializer.serialize(listOf(it)) to primaryValueSerializer.serialize(listOf(it, "$it@x.com"))
@@ -1303,7 +1296,7 @@ class TableTest :
             every { cursor.close() } just Runs
 
             `when`(
-                "scanning backward (orderBy id descending) with limit 5, offset 10, and filter id % 2 == 0"
+                "scanning backward (orderBy id descending) with limit 5, offset 10, and filter id % 2 == 0",
             ) {
                 val result =
                     table.selectByRange(
@@ -1344,7 +1337,7 @@ class TableTest :
             val entries =
                 (1L..entryCount).map { id ->
                     secondaryKeySerializer.serialize(listOf(emailFor(id))) to
-                            secondaryValueSerializer.serialize(listOf(id))
+                        secondaryValueSerializer.serialize(listOf(id))
                 }
             // Each secondary-index hit only carries the primary key as its value - extractData
             // takes a second hop through the primary index to resolve the full row, so every id
@@ -1381,7 +1374,7 @@ class TableTest :
             val descendingEntries =
                 (entryCount downTo 1L).map { id ->
                     secondaryKeySerializer.serialize(listOf(emailFor(id))) to
-                            secondaryValueSerializer.serialize(listOf(id))
+                        secondaryValueSerializer.serialize(listOf(id))
                 }
             every { cursor.step() } returnsMany (descendingEntries + null)
             every { cursor.close() } just Runs
@@ -1390,7 +1383,7 @@ class TableTest :
             } returns cursor
 
             `when`(
-                "scanning backward (orderBy email descending) with limit 5, offset 10, and filter on even id"
+                "scanning backward (orderBy email descending) with limit 5, offset 10, and filter on even id",
             ) {
                 val result =
                     table.selectByRange(
@@ -1427,7 +1420,7 @@ class TableTest :
             val entries =
                 (1L..entryCount).map { id ->
                     primaryKeySerializer.serialize(listOf(id)) to
-                            primaryValueSerializer.serialize(listOf(id, "$id@x.com"))
+                        primaryValueSerializer.serialize(listOf(id, "$id@x.com"))
                 }
             every { cursor.step() } returnsMany (entries + null)
             every { cursor.close() } just Runs
@@ -1447,7 +1440,7 @@ class TableTest :
             every { cursor.close() } just Runs
 
             `when`(
-                "scanning forward with no limit, offset, filter, order"
+                "scanning forward with no limit, offset, filter, order",
             ) {
                 val result =
                     table.fullScan(
@@ -1466,7 +1459,7 @@ class TableTest :
             every { cursor.close() } just Runs
 
             `when`(
-                "scanning forward with no limit, offset, filter, orderBy ascending by id"
+                "scanning forward with no limit, offset, filter, orderBy ascending by id",
             ) {
                 val result =
                     table.fullScan(
@@ -1484,7 +1477,7 @@ class TableTest :
             val descendingEntries =
                 (entryCount downTo 1L).map { id ->
                     primaryKeySerializer.serialize(listOf(id)) to
-                            primaryValueSerializer.serialize(listOf(id, "$id@x.com"))
+                        primaryValueSerializer.serialize(listOf(id, "$id@x.com"))
                 }
             every { cursor.step() } returnsMany (descendingEntries + null)
             every { cursor.close() } just Runs
@@ -1493,7 +1486,7 @@ class TableTest :
             } returns cursor
 
             `when`(
-                "scanning backward with limit 5, offset 10, and filter on even id"
+                "scanning backward with limit 5, offset 10, and filter on even id",
             ) {
                 val result =
                     table.fullScan(
@@ -1511,7 +1504,7 @@ class TableTest :
             every { cursor.step() } returnsMany (descendingEntries + null)
             every { cursor.close() } just Runs
             `when`(
-                "scanning backward with no limit, offset, filter"
+                "scanning backward with no limit, offset, filter",
             ) {
                 val result =
                     table.fullScan(
@@ -1524,11 +1517,10 @@ class TableTest :
                     result.map { it["id"] } shouldBe (100L downTo 1L).toList()
                 }
             }
-
         }
 
         fun primaryEntry(id: Long) = primaryKeySerializer.serialize(listOf(id)) to
-                primaryValueSerializer.serialize(listOf(id, "$id@x.com"))
+            primaryValueSerializer.serialize(listOf(id, "$id@x.com"))
 
         // deleteRow re-reads each row by primary key at delete time (and the secondary-index scan's
         // extractData does the same lookup), so both go through this one stub.
@@ -1585,7 +1577,7 @@ class TableTest :
                     for (id in listOf(2L, 4L)) {
                         verify(exactly = 1) {
                             secondaryBtree.delete(
-                                eqBytes(secondaryKeySerializer.serialize(listOf("$id@x.com")))
+                                eqBytes(secondaryKeySerializer.serialize(listOf("$id@x.com"))),
                             )
                         }
                     }
@@ -1678,10 +1670,12 @@ class TableTest :
                 )
             val ids = 1L..3L
             every { cursor.step() } returnsMany
-                    (ids.map {
+                (
+                    ids.map {
                         secondaryKeySerializer.serialize(listOf("$it@x.com")) to
-                                secondaryValueSerializer.serialize(listOf(it))
-                    } + null)
+                            secondaryValueSerializer.serialize(listOf(it))
+                    } + null
+                    )
             every { cursor.close() } just Runs
             every { secondaryBtree.search(null, ScanDirection.FORWARD, false) } returns cursor
             ids.forEach { stubPrimaryLookup(primaryBtree, it) }
@@ -1701,7 +1695,7 @@ class TableTest :
                     for (id in ids) {
                         verify(exactly = 1) {
                             secondaryBtree.delete(
-                                eqBytes(secondaryKeySerializer.serialize(listOf("$id@x.com")))
+                                eqBytes(secondaryKeySerializer.serialize(listOf("$id@x.com"))),
                             )
                         }
                         verify(exactly = 1) {
@@ -1747,7 +1741,10 @@ class TableTest :
             ids.forEach { stubPrimaryLookup(primaryBtree, it) }
             every { primaryBtree.update(any(), any(), any()) } just Runs
             for (id in listOf(2L, 4L)) {
-                every { secondaryBtree.search(eqBytes(secondaryKeySerializer.serialize(listOf("new$id@x.com")))) } returns null
+                every {
+                    secondaryBtree.search(eqBytes(secondaryKeySerializer.serialize(listOf("new$id@x.com"))))
+                } returns
+                    null
             }
             every { secondaryBtree.delete(any()) } just Runs
             every { secondaryBtree.insert(any(), any()) } just Runs
@@ -1780,7 +1777,7 @@ class TableTest :
                     for (id in listOf(2L, 4L)) {
                         verify(exactly = 1) {
                             secondaryBtree.delete(
-                                eqBytes(secondaryKeySerializer.serialize(listOf("$id@x.com")))
+                                eqBytes(secondaryKeySerializer.serialize(listOf("$id@x.com"))),
                             )
                         }
                         verify(exactly = 1) {
@@ -1979,7 +1976,7 @@ class TableTest :
                     shouldThrowCode<TableException>(ErrorCode.UNIQUE_VIOLATION) {
                         table.updateRow(
                             listOf(1L),
-                            Row(rowSchema, listOf(1L, "taken@x.com"))
+                            Row(rowSchema, listOf(1L, "taken@x.com")),
                         )
                     }
                     verify(exactly = 0) { primaryBtree.update(any(), any(), any()) }
@@ -2169,11 +2166,13 @@ class TableTest :
                 testReadLock,
             )
             val ids = 1L..10L
-            every { cursor.step() } returnsMany (ids.map {
-                secondaryKeySerializer.serialize(listOf("$it@x.com")) to secondaryValueSerializer.serialize(
-                    listOf(it)
+            every { cursor.step() } returnsMany (
+                ids.map {
+                    secondaryKeySerializer.serialize(listOf("$it@x.com")) to secondaryValueSerializer.serialize(
+                        listOf(it),
+                    )
+                } + null
                 )
-            } + null)
             every { cursor.close() } just Runs
             every { secondaryBtree.search(null, ScanDirection.FORWARD, false) } returns cursor
             ids.forEach { stubPrimaryLookup(primaryBtree, it) }
@@ -2227,11 +2226,13 @@ class TableTest :
                 testReadLock,
             )
             val ids = 1L..10L
-            every { cursor.step() } returnsMany (ids.map {
-                secondaryKeySerializer.serialize(listOf("$it@x.com")) to secondaryValueSerializer.serialize(
-                    listOf(it)
+            every { cursor.step() } returnsMany (
+                ids.map {
+                    secondaryKeySerializer.serialize(listOf("$it@x.com")) to secondaryValueSerializer.serialize(
+                        listOf(it),
+                    )
+                } + null
                 )
-            } + null)
             every { cursor.close() } just Runs
             every { secondaryBtree.search(null, ScanDirection.FORWARD, false) } returns cursor
             ids.forEach { stubPrimaryLookup(primaryBtree, it) }

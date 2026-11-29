@@ -17,10 +17,7 @@ import java.lang.System.currentTimeMillis
  *   fresh value once the frame is evicted and reused for a different page (i.e. once a new
  *   [LRUNode] instance is created).
  * */
-class LRUNode(
-    val frameId: Int,
-    var lastAccessTime: Long = currentTimeMillis()
-) {
+class LRUNode(val frameId: Int, var lastAccessTime: Long = currentTimeMillis()) {
     /** Link toward head in the [DoublyLinkedList]. */
     var next: LRUNode? = null
 
@@ -34,7 +31,7 @@ class LRUNode(
     var isPinned: Boolean = false
 
     /** Clears the previous position's link info when pinned, so re-entering the list later doesn't reference stale pointers. */
-    fun resetLink(){
+    fun resetLink() {
         next = null
         prev = null
     }

@@ -20,13 +20,13 @@ object CatalogBoot {
         listOf(
             RowColumn("tableId", ColumnType.LONG, false),
             RowColumn("tableName", ColumnType.STRING, false),
-            RowColumn("primaryIndexName", ColumnType.STRING, true)
-        )
+            RowColumn("primaryIndexName", ColumnType.STRING, true),
+        ),
     )
     val TABLE_CATALOG_KEY = IndexKeySchema(
         listOf(
-            IndexColumn("tableName", ColumnType.STRING, false)
-        )
+            IndexColumn("tableName", ColumnType.STRING, false),
+        ),
     )
     const val TABLE_CATALOG_NAME = "TABLE_CATALOG"
     const val TABLE_CATALOG_INDEX_NAME = "TABLE_CATALOG_IDX"
@@ -37,14 +37,14 @@ object CatalogBoot {
             RowColumn("ordinal", ColumnType.INT, false),
             RowColumn("name", ColumnType.STRING, false),
             RowColumn("type", ColumnType.STRING, false),
-            RowColumn("nullable", ColumnType.BOOLEAN, false)
-        )
+            RowColumn("nullable", ColumnType.BOOLEAN, false),
+        ),
     )
     val COLUMN_CATALOG_KEY = IndexKeySchema(
         listOf(
             IndexColumn("tableId", ColumnType.LONG, false),
-            IndexColumn("ordinal", ColumnType.INT, false)
-        )
+            IndexColumn("ordinal", ColumnType.INT, false),
+        ),
     )
     const val COLUMN_CATALOG_NAME = "COLUMN_CATALOG"
     const val COLUMN_CATALOG_INDEX_NAME = "COLUMN_CATALOG_IDX"
@@ -58,21 +58,23 @@ object CatalogBoot {
             RowColumn("isPrimary", ColumnType.BOOLEAN, false),
             RowColumn("isUnique", ColumnType.BOOLEAN, false),
             RowColumn("keyColumns", ColumnType.BYTES, false),
-        )
+        ),
     )
     val INDEX_CATALOG_KEY = IndexKeySchema(
         listOf(
-            IndexColumn("indexName", ColumnType.STRING, false)
-        )
+            IndexColumn("indexName", ColumnType.STRING, false),
+        ),
     )
     const val INDEX_CATALOG_NAME = "INDEX_CATALOG"
     const val INDEX_CATALOG_INDEX_NAME = "INDEX_CATALOG_IDX"
 
-    val INDEX_COLUMN_ROW = RowSchema(listOf(
-        RowColumn("name", ColumnType.STRING, nullable = false),
-        RowColumn("type", ColumnType.STRING, nullable = false),
-        RowColumn("descending", ColumnType.BOOLEAN, nullable = false),
-        RowColumn("localeTag", ColumnType.STRING, nullable = true),
-        RowColumn("collationStrength", ColumnType.INT, nullable = true)
-    ))
+    val INDEX_COLUMN_ROW = RowSchema(
+        listOf(
+            RowColumn("name", ColumnType.STRING, nullable = false),
+            RowColumn("type", ColumnType.STRING, nullable = false),
+            RowColumn("descending", ColumnType.BOOLEAN, nullable = false),
+            RowColumn("localeTag", ColumnType.STRING, nullable = true),
+            RowColumn("collationStrength", ColumnType.INT, nullable = true),
+        ),
+    )
 }

@@ -1,8 +1,8 @@
 package sql.planner
 
-import java.math.BigDecimal
 import schema.ColumnType
 import schema.IndexColumn
+import java.math.BigDecimal
 
 /**
  * Turns a parsed literal into the exact JVM type [column]'s key serializer expects (`INT` -> [Int],

@@ -9,10 +9,6 @@ import index.btree.node.Node
 import index.data.SearchPosition
 import index.serializer.PageIDSerializer
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.util.Arrays
-import java.util.EmptyStackException
-import java.util.Stack
-import kotlin.collections.ArrayDeque
 import storageEngine.StorageManager
 import storageEngine.page.PageLock
 import storageEngine.page.SlottedPage
@@ -21,6 +17,10 @@ import util.ErrorCode
 import util.INVALID_PAGE_ID
 import util.LockMode
 import util.PageType
+import java.util.Arrays
+import java.util.EmptyStackException
+import java.util.Stack
+import kotlin.collections.ArrayDeque
 
 val logger = KotlinLogging.logger {}
 
@@ -56,6 +56,7 @@ class BTree(
 ) {
     companion object {
         private val pageIDSerializer: PageIDSerializer = PageIDSerializer()
+
         /** Attempts [insert] makes when a split keeps finding its right neighbour busy (#84). */
         private const val RETRY_LIMIT = 2000
     }
@@ -75,10 +76,7 @@ class BTree(
      * @param value Already-serialized value bytes.
      * @see split
      */
-    fun insert(
-        key: ByteArray,
-        value: ByteArray,
-    ) {
+    fun insert(key: ByteArray, value: ByteArray) {
         repeat(RETRY_LIMIT) {
             try {
                 insertOnce(key, value)
@@ -91,7 +89,8 @@ class BTree(
         throw IndexException(
             ErrorCode.SIBLING_LOCK_RETRY_EXHAUSTED,
             EngineErrorDetail(
-                reason = "Gave up after $RETRY_LIMIT attempts: a sibling leaf stayed latched. IndexName: $name TargetTableName: $targetTable",
+                reason = "Gave up after $RETRY_LIMIT attempts: a sibling leaf stayed latched. " +
+                    "IndexName: $name TargetTableName: $targetTable",
             ),
         )
     }
@@ -162,8 +161,8 @@ class BTree(
                     EngineErrorDetail(
                         pageId = leafNodePageId,
                         reason =
-                            "The provided trace object does not match the most recently pushed lock in the latch queue.",
-                    )
+                        "The provided trace object does not match the most recently pushed lock in the latch queue.",
+                    ),
                 )
             }
             leafLock.asWriteView { buffer ->
@@ -199,11 +198,7 @@ class BTree(
      *   value-only update).
      * @param newValue Already-serialized bytes of the new value.
      */
-    fun update(
-        key: ByteArray,
-        newKey: ByteArray,
-        newValue: ByteArray,
-    ) {
+    fun update(key: ByteArray, newKey: ByteArray, newValue: ByteArray) {
         val traceNode: Stack<Triple<Long, Int, PageLock>> = Stack()
         val lockManager = LockManager(LockMode.WRITE)
         val (leafNodePageId, keyIdx, isExist) =
@@ -225,8 +220,8 @@ class BTree(
                     EngineErrorDetail(
                         pageId = leafNodePageId,
                         reason =
-                            "The provided trace object does not match the most recently pushed lock in the latch queue.",
-                    )
+                        "The provided trace object does not match the most recently pushed lock in the latch queue.",
+                    ),
                 )
             }
             // Both checkOverflowAndSplitFirst calls below can split, and a split can give up (#84). deleteData has
@@ -321,11 +316,7 @@ class BTree(
      * @param boundGiven Whether the caller had an actual domain-level bound for this direction at
      *   all (false = no WHERE condition on that side — scan from the tree's own edge).
      */
-    fun search(
-        key: ByteArray?,
-        direction: ScanDirection,
-        boundGiven: Boolean,
-    ): Cursor? {
+    fun search(key: ByteArray?, direction: ScanDirection, boundGiven: Boolean): Cursor? {
         if (rootPageId == INVALID_PAGE_ID) return null
         val traceNode: Stack<Triple<Long, Int, PageLock>> = Stack<Triple<Long, Int, PageLock>>()
         val lockManager = LockManager(LockMode.READ)
@@ -424,10 +415,8 @@ class BTree(
         }
     }
 
-    private fun checkUnderflow(
-        node: Node,
-        leafNodePageId: Long,
-    ): Boolean = node.isUnderflow && (leafNodePageId != rootPageId || node.keyCount == 0)
+    private fun checkUnderflow(node: Node, leafNodePageId: Long): Boolean =
+        node.isUnderflow && (leafNodePageId != rootPageId || node.keyCount == 0)
 
     /**
      * After deleting the first key of a leaf (no underflow), walk up the traceNode stack and update
@@ -483,10 +472,7 @@ class BTree(
      * Siblings (and a merged leaf's new right neighbour) are only tried, never waited for (#84): a busy one is
      * treated as absent. If no sibling can be used, rebalancing stops at this level and the node stays underflowed.
      */
-    private fun handleUnderflow(
-        traceNode: Stack<Triple<Long, Int, PageLock>>,
-        lockManager: LockManager,
-    ) {
+    private fun handleUnderflow(traceNode: Stack<Triple<Long, Int, PageLock>>, lockManager: LockManager) {
         var currentTrace = traceNode.pop()
 
         var currentPageId: Long = currentTrace.first
@@ -564,8 +550,11 @@ class BTree(
                                         // point back at the survivor (#78). Taken before merge() changes anything, so a
                                         // busy one (#84) just means trying the other sibling instead.
                                         val newRightPageId =
-                                            if (siblingNode.pageId == rightSiblingPageId) siblingPage.rightSiblingPageId
-                                            else currentNode.page.rightSiblingPageId
+                                            if (siblingNode.pageId == rightSiblingPageId) {
+                                                siblingPage.rightSiblingPageId
+                                            } else {
+                                                currentNode.page.rightSiblingPageId
+                                            }
                                         val newRightLock =
                                             if (siblingNode.isLeaf && newRightPageId != INVALID_PAGE_ID) {
                                                 storageManager.tryFetchPage(newRightPageId, lockManager.lockMode)
@@ -590,8 +579,11 @@ class BTree(
                                         }
                                         isMerged = true
                                         val victimPageLock: PageLock =
-                                            if (rightPageId == currentLock.pageId) currentLock
-                                            else siblingLock
+                                            if (rightPageId == currentLock.pageId) {
+                                                currentLock
+                                            } else {
+                                                siblingLock
+                                            }
                                         lockManager.closeAndRemoveLock(victimPageLock)
                                         storageManager.deletePage(rightPageId)
                                     }
@@ -651,10 +643,7 @@ class BTree(
      * @see LeafNode.split
      * @see InternalNode.split
      */
-    private fun split(
-        traceNode: Stack<Triple<Long, Int, PageLock>>,
-        lockManager: LockManager,
-    ) {
+    private fun split(traceNode: Stack<Triple<Long, Int, PageLock>>, lockManager: LockManager) {
         var continueLoop = true
         while (traceNode.isNotEmpty() && continueLoop) {
             val (currentPageId, currentSlotIdx, currentPageLock) =
@@ -665,7 +654,7 @@ class BTree(
                         ErrorCode.INVALID_TRACE_STACK,
                         EngineErrorDetail(
                             reason =
-                                "Unexpected node trace data invalid. IndexName: $name TargetTableName: $targetTable"
+                            "Unexpected node trace data invalid. IndexName: $name TargetTableName: $targetTable",
                         ),
                         e,
                     )
@@ -677,8 +666,8 @@ class BTree(
                     EngineErrorDetail(
                         pageId = currentPageId,
                         reason =
-                            "The provided trace object does not match the most recently pushed lock in the latch queue.",
-                    )
+                        "The provided trace object does not match the most recently pushed lock in the latch queue.",
+                    ),
                 )
             }
 
@@ -702,15 +691,18 @@ class BTree(
                             // leaves nothing to undo.
                             val oldSiblingPageId = node.next
                             val oldSiblingLock =
-                                if (oldSiblingPageId == INVALID_PAGE_ID) null
-                                else storageManager.tryFetchPage(oldSiblingPageId, lockManager.lockMode)
-                                    ?: throw SiblingBusyException()
+                                if (oldSiblingPageId == INVALID_PAGE_ID) {
+                                    null
+                                } else {
+                                    storageManager.tryFetchPage(oldSiblingPageId, lockManager.lockMode)
+                                        ?: throw SiblingBusyException()
+                                }
                             val nodeSplitData = node.split()
                             val newLock =
                                 try {
                                     storageManager.newPage(PageType.LEAF_NODE, lockManager.lockMode)
                                 } catch (e: Exception) {
-                                    oldSiblingLock?.close()          // not pushed yet, so nothing else would release it
+                                    oldSiblingLock?.close() // not pushed yet, so nothing else would release it
                                     throw e
                                 }
                             // Pushed first: checkOverflowAndSplitFirst reads the new leaf's lock at this position.
@@ -761,7 +753,7 @@ class BTree(
                                 EngineErrorDetail(
                                     pageType = node.page.type,
                                     reason = "Invalid node type",
-                                )
+                                ),
                             )
                         }
                     }
@@ -842,8 +834,8 @@ class BTree(
                 ErrorCode.EMPTY_TREE,
                 EngineErrorDetail(
                     reason =
-                        "Search function should be called when the tree is not empty. IndexName: $name TargetTableName: $targetTable"
-                )
+                    "Search function should be called when the tree is not empty. IndexName: $name TargetTableName: $targetTable",
+                ),
             )
         }
 
@@ -905,10 +897,7 @@ class BTree(
      *
      * @return The left/right-most leaf page id, or null if the tree is empty.
      */
-    private fun findExtremeLeafPageId(
-        lockManager: LockManager,
-        selectChild: (InternalNode) -> Long,
-    ): Long? {
+    private fun findExtremeLeafPageId(lockManager: LockManager, selectChild: (InternalNode) -> Long): Long? {
         var pageIdCursor = if (rootPageId != INVALID_PAGE_ID) rootPageId else return null
         var isLeaf = false
         lockManager.push(storageManager.fetchPage(pageIdCursor, lockManager.lockMode))
@@ -973,8 +962,11 @@ class BTree(
             // No condition on this direction's seek side — skip key comparison, go straight to
             // the tree's edge (leftmost/rightmost).
             val pageId =
-                if (direction == ScanDirection.FORWARD) findLeftMostLeafPageId(lockManager)
-                else findRightMostLeafPageId(lockManager)
+                if (direction == ScanDirection.FORWARD) {
+                    findLeftMostLeafPageId(lockManager)
+                } else {
+                    findRightMostLeafPageId(lockManager)
+                }
             return pageId?.let { SearchPosition(it, null) }
         }
         if (key == null) {
@@ -1002,8 +994,11 @@ class BTree(
         val childPageIds = lock.asReadView { buffer ->
             val page = SlottedPage(indexConfig, pageId, buffer)
             val node = Node.from(indexConfig, page)
-            if (node is InternalNode) (0..node.keyCount).map { node.childPageId(it) }
-            else emptyList()
+            if (node is InternalNode) {
+                (0..node.keyCount).map { node.childPageId(it) }
+            } else {
+                emptyList()
+            }
         }
         lock.close()
         childPageIds.forEach { destroySubtree(it) }
@@ -1057,7 +1052,7 @@ class BTree(
                             childNode.isLeaf
                         }
                         queue.addLast(
-                            QueueItem(childNodePageId, level + 1, childIsLeaf, i, childPageLock)
+                            QueueItem(childNodePageId, level + 1, childIsLeaf, i, childPageLock),
                         )
                     }
                 }
@@ -1070,12 +1065,7 @@ class BTree(
     }
 
     /** Print a single node. */
-    private fun printNode(
-        viewBuilder: StringBuilder,
-        node: Node,
-        idx: Int,
-        format: (ByteArray) -> String,
-    ) {
+    private fun printNode(viewBuilder: StringBuilder, node: Node, idx: Int, format: (ByteArray) -> String) {
         val keys = node.keyView
         viewBuilder.append("   [${node.hashCode()}][$idx] ")
 

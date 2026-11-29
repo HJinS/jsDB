@@ -8,9 +8,6 @@ import exception.TableException
 import index.btree.BTree
 import index.serializer.BinaryRowSerializer
 import index.serializer.MultiColumnKeySerializer
-import java.util.Arrays
-import java.util.concurrent.locks.ReentrantReadWriteLock
-import kotlin.String
 import schema.ColumnRow
 import schema.IndexColumn
 import schema.IndexHandle
@@ -33,6 +30,9 @@ import util.MetaPageOffset
 import util.PRIMARY_KEY_IDX_NAME_PREFIX
 import util.SQLErrorDetail
 import util.requireOrThrow
+import java.util.Arrays
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.String
 import kotlin.concurrent.read
 import kotlin.concurrent.write
 
@@ -96,7 +96,7 @@ class DataBase(private val config: SimpleConfig) {
      * mutating. Only covers a normal shutdown; no WAL, so crash safety is out of scope (issue #47).
      */
     fun close() {
-        lock.write{
+        lock.write {
             bufferPoolManager.flushAllPage()
             diskManager.close()
         }
@@ -121,23 +121,26 @@ class DataBase(private val config: SimpleConfig) {
         isUnique: Boolean,
         keySchema: IndexKeySchema,
     ): IndexHandle {
-        lock.write { 
+        lock.write {
             val resolved = catalogManager.resolveIndex(indexName)
             requireOrThrow(resolved == null) {
-                DatabaseException(ErrorCode.DUPLICATE_OBJECT,
-                    SQLErrorDetail(entityType = EntityType.INDEX, entityName = indexName)
+                DatabaseException(
+                    ErrorCode.DUPLICATE_OBJECT,
+                    SQLErrorDetail(entityType = EntityType.INDEX, entityName = indexName),
                 )
             }
             val tableData = catalogManager.resolveTable(tableName)
             requireOrThrow(tableData != null) {
-                CatalogException(ErrorCode.UNDEFINED_TABLE,
-                    SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName)
+                CatalogException(
+                    ErrorCode.UNDEFINED_TABLE,
+                    SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
                 )
             }
             if (isPrimary) {
                 requireOrThrow(tableData.primaryIndexName == null) {
-                    DatabaseException(ErrorCode.DUPLICATE_OBJECT,
-                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName)
+                    DatabaseException(
+                        ErrorCode.DUPLICATE_OBJECT,
+                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName),
                     )
                 }
             }
@@ -151,13 +154,14 @@ class DataBase(private val config: SimpleConfig) {
                 }
 
             requireOrThrow(invalidColumns.isEmpty()) {
-                DatabaseException(ErrorCode.UNDEFINED_COLUMN,
+                DatabaseException(
+                    ErrorCode.UNDEFINED_COLUMN,
                     SQLErrorDetail(
                         entityType = EntityType.INDEX_KEY_COLUMN,
                         entityName = indexName,
                         tableName = tableName,
                         columnNames = invalidColumns.map { it.name },
-                    )
+                    ),
                 )
             }
 
@@ -208,15 +212,16 @@ class DataBase(private val config: SimpleConfig) {
                                 .sortedWith(Arrays::compareUnsigned)
                         for (i in 1 until sortedKeys.size) {
                             requireOrThrow(!(sortedKeys[i - 1] contentEquals sortedKeys[i])) {
-                                TableException(ErrorCode.UNIQUE_VIOLATION,
+                                TableException(
+                                    ErrorCode.UNIQUE_VIOLATION,
                                     SQLErrorDetail(
                                         entityType = EntityType.INDEX,
                                         entityName = indexName,
                                         tableName = tableName,
                                         columnNames = keySchema.indexColumns.map { it.name },
                                         reason =
-                                            "Existing rows already violate uniqueness on this column set.",
-                                    )
+                                        "Existing rows already violate uniqueness on this column set.",
+                                    ),
                                 )
                             }
                         }
@@ -258,17 +263,19 @@ class DataBase(private val config: SimpleConfig) {
 
     /** Loads an existing index by name from the catalog into a ready-to-use [IndexHandle]. */
     fun loadIndex(indexName: String): IndexHandle {
-        lock.read{
+        lock.read {
             val indexData = catalogManager.resolveIndex(indexName)
             requireOrThrow(indexData != null) {
-                CatalogException(ErrorCode.UNDEFINED_OBJECT,
-                    SQLErrorDetail(entityType = EntityType.INDEX, entityName = indexName)
+                CatalogException(
+                    ErrorCode.UNDEFINED_OBJECT,
+                    SQLErrorDetail(entityType = EntityType.INDEX, entityName = indexName),
                 )
             }
             val targetTableData = catalogManager.resolveTable(indexData.tableName)
             requireOrThrow(targetTableData != null) {
-                CatalogException(ErrorCode.UNDEFINED_TABLE,
-                    SQLErrorDetail(entityType = EntityType.TABLE, entityName = indexData.tableName)
+                CatalogException(
+                    ErrorCode.UNDEFINED_TABLE,
+                    SQLErrorDetail(entityType = EntityType.TABLE, entityName = indexData.tableName),
                 )
             }
             val valueSchema =
@@ -308,11 +315,12 @@ class DataBase(private val config: SimpleConfig) {
      *   nullable.
      */
     fun createTable(tableName: String, primaryIdxName: String?, columns: RowSchema): Table {
-        lock.write { 
+        lock.write {
             val resolved = catalogManager.resolveTable(tableName)
             requireOrThrow(resolved == null) {
-                DatabaseException(ErrorCode.DUPLICATE_TABLE,
-                    SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName)
+                DatabaseException(
+                    ErrorCode.DUPLICATE_TABLE,
+                    SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
                 )
             }
             val duplicateNames =
@@ -323,12 +331,13 @@ class DataBase(private val config: SimpleConfig) {
                     .keys
                     .toList()
             requireOrThrow(duplicateNames.isEmpty()) {
-                DatabaseException(ErrorCode.DUPLICATE_COLUMN,
+                DatabaseException(
+                    ErrorCode.DUPLICATE_COLUMN,
                     SQLErrorDetail(
                         entityType = EntityType.COLUMN,
                         tableName = tableName,
                         columnNames = duplicateNames,
-                    )
+                    ),
                 )
             }
             val tableId = metaPageManager.getNextId(MetaPageOffset.NEXT_TABLE_ID)
@@ -336,12 +345,13 @@ class DataBase(private val config: SimpleConfig) {
             var primaryKeyColumns = columns.rowColumns.filter { it.primaryKeyOrder != null }
             val nullablePkColumns = primaryKeyColumns.filter { it.nullable }
             requireOrThrow(nullablePkColumns.isEmpty()) {
-                DatabaseException(ErrorCode.NOT_NULL_VIOLATION,
+                DatabaseException(
+                    ErrorCode.NOT_NULL_VIOLATION,
                     SQLErrorDetail(
                         entityType = EntityType.PRIMARY_KEY,
                         tableName = tableName,
                         columnNames = nullablePkColumns.map { it.name },
-                    )
+                    ),
                 )
             }
             for ((idx, column) in columns.rowColumns.withIndex()) {
@@ -356,7 +366,7 @@ class DataBase(private val config: SimpleConfig) {
             primaryKeyColumns = primaryKeyColumns.sortedBy { it.primaryKeyOrder }
             val primaryIndexKeySchema =
                 IndexKeySchema(
-                    primaryKeyColumns.map { IndexColumn(it.name, it.type, descending = false) }
+                    primaryKeyColumns.map { IndexColumn(it.name, it.type, descending = false) },
                 )
 
             val primaryIdxName = primaryIdxName ?: PRIMARY_KEY_IDX_NAME_PREFIX.format(tableName)
@@ -375,7 +385,7 @@ class DataBase(private val config: SimpleConfig) {
                 rowSchema,
                 primaryIndex,
                 emptyMap(),
-                lock.readLock()
+                lock.readLock(),
             )
         }
     }
@@ -385,16 +395,18 @@ class DataBase(private val config: SimpleConfig) {
      * against it.
      */
     fun loadTable(tableName: String): Table {
-        lock.read { 
+        lock.read {
             val tableData =
                 catalogManager.resolveTable(tableName)
-                    ?: throw CatalogException(ErrorCode.UNDEFINED_TABLE,
-                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName)
+                    ?: throw CatalogException(
+                        ErrorCode.UNDEFINED_TABLE,
+                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
                     )
             val primaryIdxName =
                 tableData.primaryIndexName
-                    ?: throw DatabaseException(ErrorCode.UNDEFINED_OBJECT,
-                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName)
+                    ?: throw DatabaseException(
+                        ErrorCode.UNDEFINED_OBJECT,
+                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName),
                     )
             val primaryIdxHandle = loadIndex(primaryIdxName)
             val rowSchema = resolveIndexValueSchema(tableData.primaryIndexName, tableName, true)
@@ -409,22 +421,24 @@ class DataBase(private val config: SimpleConfig) {
                 rowSchema,
                 primaryIdxHandle,
                 secondaryIndexes,
-                lock.readLock()
+                lock.readLock(),
             )
         }
     }
 
     fun dropTable(tableName: String) {
-        lock.write { 
+        lock.write {
             val tableData =
                 catalogManager.resolveTable(tableName)
-                    ?: throw CatalogException(ErrorCode.UNDEFINED_TABLE,
-                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName)
+                    ?: throw CatalogException(
+                        ErrorCode.UNDEFINED_TABLE,
+                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
                     )
             val primaryIdxName =
                 tableData.primaryIndexName
-                    ?: throw DatabaseException(ErrorCode.UNDEFINED_OBJECT,
-                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName)
+                    ?: throw DatabaseException(
+                        ErrorCode.UNDEFINED_OBJECT,
+                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName),
                     )
 
             val primaryIdxHandle = loadIndex(primaryIdxName)
@@ -455,20 +469,22 @@ class DataBase(private val config: SimpleConfig) {
      * [dropTable] (issue #49).
      */
     fun dropIndex(indexName: String) {
-        lock.write { 
+        lock.write {
             val indexData =
                 catalogManager.resolveIndex(indexName)
-                    ?: throw CatalogException(ErrorCode.UNDEFINED_OBJECT,
-                        SQLErrorDetail(entityType = EntityType.INDEX, entityName = indexName)
+                    ?: throw CatalogException(
+                        ErrorCode.UNDEFINED_OBJECT,
+                        SQLErrorDetail(entityType = EntityType.INDEX, entityName = indexName),
                     )
             requireOrThrow(!indexData.isPrimary) {
-                DatabaseException(ErrorCode.DEPENDENT_OBJECTS_STILL_EXIST,
+                DatabaseException(
+                    ErrorCode.DEPENDENT_OBJECTS_STILL_EXIST,
                     SQLErrorDetail(
                         entityType = EntityType.PRIMARY_INDEX,
                         entityName = indexName,
                         tableName = indexData.tableName,
                         reason = "A primary index can't be dropped directly - drop the table instead.",
-                    )
+                    ),
                 )
             }
             loadIndex(indexName).btree.destroy()
@@ -476,35 +492,32 @@ class DataBase(private val config: SimpleConfig) {
         }
     }
 
-    fun addColumn(
-        tableName: String,
-        name: String,
-        type: String,
-        nullable: Boolean,
-        defaultValue: Any?,
-    ) {
-        lock.write { 
+    fun addColumn(tableName: String, name: String, type: String, nullable: Boolean, defaultValue: Any?) {
+        lock.write {
             requireOrThrow(nullable || defaultValue != null) {
-                DatabaseException(ErrorCode.NOT_NULL_VIOLATION,
+                DatabaseException(
+                    ErrorCode.NOT_NULL_VIOLATION,
                     SQLErrorDetail(
                         entityType = EntityType.COLUMN,
                         entityName = name,
                         tableName = tableName,
                         reason =
-                            "ADD COLUMN requires nullable = true until default values are supported " +
-                                "- every existing row would otherwise need a value for '$name'.",
-                    )
+                        "ADD COLUMN requires nullable = true until default values are supported " +
+                            "- every existing row would otherwise need a value for '$name'.",
+                    ),
                 )
             }
             val tableData =
                 catalogManager.resolveTable(tableName)
-                    ?: throw CatalogException(ErrorCode.UNDEFINED_TABLE,
-                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName)
+                    ?: throw CatalogException(
+                        ErrorCode.UNDEFINED_TABLE,
+                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
                     )
             val primaryIdxName =
                 tableData.primaryIndexName
-                    ?: throw DatabaseException(ErrorCode.UNDEFINED_OBJECT,
-                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName)
+                    ?: throw DatabaseException(
+                        ErrorCode.UNDEFINED_OBJECT,
+                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName),
                     )
 
             val primaryIdxHandle = loadIndex(primaryIdxName)
@@ -512,12 +525,13 @@ class DataBase(private val config: SimpleConfig) {
             val columns = catalogManager.getColumns(tableId)
 
             requireOrThrow(columns.none { it.name == name }) {
-                DatabaseException(ErrorCode.DUPLICATE_COLUMN,
+                DatabaseException(
+                    ErrorCode.DUPLICATE_COLUMN,
                     SQLErrorDetail(
                         entityType = EntityType.COLUMN,
                         entityName = name,
                         tableName = tableName,
-                    )
+                    ),
                 )
             }
 
@@ -540,20 +554,21 @@ class DataBase(private val config: SimpleConfig) {
                 primaryBTree.update(key, key, newValueBytes)
             }
         }
-
     }
 
     fun dropColumn(tableName: String, name: String) {
-        lock.write{
+        lock.write {
             val tableData =
                 catalogManager.resolveTable(tableName)
-                    ?: throw CatalogException(ErrorCode.UNDEFINED_TABLE,
-                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName)
+                    ?: throw CatalogException(
+                        ErrorCode.UNDEFINED_TABLE,
+                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
                     )
             val primaryIdxName =
                 tableData.primaryIndexName
-                    ?: throw DatabaseException(ErrorCode.UNDEFINED_OBJECT,
-                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName)
+                    ?: throw DatabaseException(
+                        ErrorCode.UNDEFINED_OBJECT,
+                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName),
                     )
 
             val primaryIdxHandle = loadIndex(primaryIdxName)
@@ -562,12 +577,13 @@ class DataBase(private val config: SimpleConfig) {
 
             val targetColumn = columns.firstOrNull { it.name == name }
             requireOrThrow(targetColumn != null) {
-                DatabaseException(ErrorCode.UNDEFINED_COLUMN,
+                DatabaseException(
+                    ErrorCode.UNDEFINED_COLUMN,
                     SQLErrorDetail(
                         entityType = EntityType.COLUMN,
                         entityName = name,
                         tableName = tableName,
-                    )
+                    ),
                 )
             }
 
@@ -576,16 +592,17 @@ class DataBase(private val config: SimpleConfig) {
                     idx.keyColumns.any { it.name == name }
                 }
             requireOrThrow(referencingIndexes.isEmpty()) {
-                DatabaseException(ErrorCode.DEPENDENT_OBJECTS_STILL_EXIST,
+                DatabaseException(
+                    ErrorCode.DEPENDENT_OBJECTS_STILL_EXIST,
                     SQLErrorDetail(
                         entityType = EntityType.COLUMN,
                         entityName = name,
                         tableName = tableName,
                         reason =
-                            "Column '$name' is used by index(es) " +
-                                referencingIndexes.joinToString { it.indexName } +
-                                " - drop them first.",
-                    )
+                        "Column '$name' is used by index(es) " +
+                            referencingIndexes.joinToString { it.indexName } +
+                            " - drop them first.",
+                    ),
                 )
             }
 
@@ -606,21 +623,16 @@ class DataBase(private val config: SimpleConfig) {
     }
 
     /** Registers one column of an existing table in the catalog. */
-    private fun createColumn(
-        tableId: Long,
-        ordinal: Int,
-        name: String,
-        type: String,
-        nullable: Boolean,
-    ): ColumnRow {
+    private fun createColumn(tableId: Long, ordinal: Int, name: String, type: String, nullable: Boolean): ColumnRow {
         val resolved = catalogManager.resolveColumn(tableId, ordinal)
         requireOrThrow(resolved == null) {
-            DatabaseException(ErrorCode.DUPLICATE_COLUMN,
+            DatabaseException(
+                ErrorCode.DUPLICATE_COLUMN,
                 SQLErrorDetail(
                     entityType = EntityType.COLUMN,
                     entityName = name,
                     tableName = "tableId=$tableId",
-                )
+                ),
             )
         }
         return catalogManager.registerNewColumn(tableId, ordinal, name, type, nullable)
@@ -634,26 +646,24 @@ class DataBase(private val config: SimpleConfig) {
      *   index only points back to the row via the primary key; `Table` re-fetches the full row
      *   through the primary index using that key.
      */
-    private fun resolveIndexValueSchema(
-        primaryIdxName: String?,
-        tableName: String,
-        isPrimary: Boolean,
-    ): RowSchema {
-        return if (isPrimary) {
+    private fun resolveIndexValueSchema(primaryIdxName: String?, tableName: String, isPrimary: Boolean): RowSchema =
+        if (isPrimary) {
             val tableData = catalogManager.resolveTable(tableName)
             requireOrThrow(tableData != null) {
-                CatalogException(ErrorCode.UNDEFINED_TABLE,
-                    SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName)
+                CatalogException(
+                    ErrorCode.UNDEFINED_TABLE,
+                    SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
                 )
             }
             val columns = catalogManager.getColumns(tableData.tableId)
             requireOrThrow(columns.isNotEmpty()) {
-                CatalogException(ErrorCode.INVALID_DEFINITION,
+                CatalogException(
+                    ErrorCode.INVALID_DEFINITION,
                     SQLErrorDetail(
                         entityType = EntityType.TABLE,
                         entityName = tableName,
                         reason = "has no columns",
-                    )
+                    ),
                 )
             }
             RowSchema(columns.sortedBy { it.ordinal }.map { it.toRowColumn() })
@@ -661,12 +671,12 @@ class DataBase(private val config: SimpleConfig) {
             val primaryIdxName = primaryIdxName ?: PRIMARY_KEY_IDX_NAME_PREFIX.format(tableName)
             val primaryIndexRow =
                 catalogManager.resolveIndex(primaryIdxName)
-                    ?: throw CatalogException(ErrorCode.UNDEFINED_OBJECT,
-                        SQLErrorDetail(entityType = EntityType.INDEX, entityName = primaryIdxName)
+                    ?: throw CatalogException(
+                        ErrorCode.UNDEFINED_OBJECT,
+                        SQLErrorDetail(entityType = EntityType.INDEX, entityName = primaryIdxName),
                     )
             IndexKeySchema(primaryIndexRow.keyColumns).toPrimaryRowSchema()
         }
-    }
 
     /** Builds the [RowSchema] that results from appending [newColumn] to [oldSchema]'s end. */
     private fun appendColumnToSchema(oldSchema: RowSchema, newColumn: ColumnRow): RowSchema {

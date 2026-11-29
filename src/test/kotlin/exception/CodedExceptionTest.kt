@@ -26,7 +26,8 @@ class CodedExceptionTest :
                     error.detail.columnNames shouldBe listOf("id")
                 }
                 then("the message carries both the SQLSTATE and the code name, then the entity and reason") {
-                    error.message shouldBe "[2201W/NEGATIVE_LIMIT] Table 'users' (columns: 'id'): LIMIT must not be negative (got -1)"
+                    error.message shouldBe
+                        "[2201W/NEGATIVE_LIMIT] Table 'users' (columns: 'id'): LIMIT must not be negative (got -1)"
                 }
             }
         }
@@ -57,7 +58,10 @@ class CodedExceptionTest :
             `when`("the block returns normally") {
                 then("its value is returned and onCaught is never called") {
                     var called = false
-                    val result = catchCode(ErrorCode.ROW_NOT_FOUND, onCaught = { called = true; -1 }) { 42 }
+                    val result = catchCode(ErrorCode.ROW_NOT_FOUND, onCaught = {
+                        called = true
+                        -1
+                    }) { 42 }
                     result shouldBe 42
                     called shouldBe false
                 }
@@ -68,7 +72,11 @@ class CodedExceptionTest :
                     var seen: CodedException? = null
                     val result = catchCode(
                         ErrorCode.ROW_NOT_FOUND,
-                        onCaught = { seen = it; -1 }) { throw tableError(ErrorCode.ROW_NOT_FOUND) }
+                        onCaught = {
+                            seen = it
+                            -1
+                        },
+                    ) { throw tableError(ErrorCode.ROW_NOT_FOUND) }
                     result shouldBe -1
                     seen?.code shouldBe ErrorCode.ROW_NOT_FOUND
                 }
@@ -79,7 +87,8 @@ class CodedExceptionTest :
                     val thrown = shouldThrow<TableException> {
                         catchCode(
                             ErrorCode.ROW_NOT_FOUND,
-                            onCaught = { -1 }) { throw tableError(ErrorCode.UNIQUE_VIOLATION) }
+                            onCaught = { -1 },
+                        ) { throw tableError(ErrorCode.UNIQUE_VIOLATION) }
                     }
                     thrown.code shouldBe ErrorCode.UNIQUE_VIOLATION
                 }
@@ -90,7 +99,8 @@ class CodedExceptionTest :
                     shouldThrow<IllegalStateException> {
                         catchCode(
                             ErrorCode.ROW_NOT_FOUND,
-                            onCaught = { -1 }) { throw IllegalStateException("boom") }
+                            onCaught = { -1 },
+                        ) { throw IllegalStateException("boom") }
                     }
                 }
             }

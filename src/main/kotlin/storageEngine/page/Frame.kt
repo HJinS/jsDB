@@ -2,10 +2,10 @@ package storageEngine.page
 
 import util.INVALID_PAGE_ID
 import java.nio.ByteBuffer
-import java.util.concurrent.locks.ReentrantReadWriteLock
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantReadWriteLock
 
 /**
  * One slot of [storageEngine.BufferPoolManager]'s buffer pool array. Holds exactly one page's
@@ -17,11 +17,7 @@ import java.util.concurrent.atomic.AtomicLong
  *   it before [reset] under the frame's write latch (see
  *   [storageEngine.BufferPoolManager.fetchPage]).
  * */
-class Frame(
-    val frameId: Int,
-    val pageId: AtomicLong = AtomicLong(INVALID_PAGE_ID),
-    pageSize: Int
-){
+class Frame(val frameId: Int, val pageId: AtomicLong = AtomicLong(INVALID_PAGE_ID), pageSize: Int) {
     val data: ByteBuffer = ByteBuffer.allocateDirect(pageSize)
     val latch = ReentrantReadWriteLock()
     val pinCount: AtomicInteger = AtomicInteger(0)
@@ -33,7 +29,7 @@ class Frame(
      * semantics). The stale content is overwritten by the caller's subsequent
      * [storageEngine.DiskManager.readPage]/`initData()` before anyone reads it.
      * */
-    fun reset(){
+    fun reset() {
         isDirty.set(false)
         data.clear()
     }

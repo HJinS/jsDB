@@ -18,11 +18,19 @@ import util.SyntaxErrorDetail
 import util.requireOrThrow
 
 private val COMPARISON_TYPES = setOf(
-    TokenType.EQ, TokenType.NE, TokenType.LT, TokenType.LE, TokenType.GT, TokenType.GE,
+    TokenType.EQ,
+    TokenType.NE,
+    TokenType.LT,
+    TokenType.LE,
+    TokenType.GT,
+    TokenType.GE,
 )
 
 private val CHAINING_TYPES = COMPARISON_TYPES + setOf(
-    TokenType.IS, TokenType.IN, TokenType.BETWEEN, TokenType.LIKE,
+    TokenType.IS,
+    TokenType.IN,
+    TokenType.BETWEEN,
+    TokenType.LIKE,
 )
 
 private val BINARY_OPS = mapOf(
@@ -47,9 +55,7 @@ private val BINARY_OPS = mapOf(
  * next tighter-binding rule, so the order below is the precedence table, weakest first:
  * OR, AND, NOT, comparisons / IS / IN / BETWEEN / LIKE, + - ||, * / %, unary minus, primary.
  */
-internal class ExpressionParser(
-    private val cursor: TokenCursor
-) {
+internal class ExpressionParser(private val cursor: TokenCursor) {
 
     fun parse(): Expr = cursor.nested { parseOr() }
 
@@ -60,9 +66,11 @@ internal class ExpressionParser(
 
     private fun parseAnd(): Expr = parseLeftAssociative(::parseNot, TokenType.AND)
 
-    private fun parseNot(): Expr =
-        if (cursor.match(TokenType.NOT)) Unary(UnaryOp.NOT, cursor.nested { parseNot() })
-        else parseComparison()
+    private fun parseNot(): Expr = if (cursor.match(TokenType.NOT)) {
+        Unary(UnaryOp.NOT, cursor.nested { parseNot() })
+    } else {
+        parseComparison()
+    }
 
     private fun parseComparison(): Expr {
         val left = parseAdditive()
@@ -137,18 +145,25 @@ internal class ExpressionParser(
         return left
     }
 
-    private fun parseUnary(): Expr =
-        if (cursor.match(TokenType.MINUS)) Unary(UnaryOp.NEG, cursor.nested { parseUnary() })
-        else parsePrimary()
+    private fun parseUnary(): Expr = if (cursor.match(TokenType.MINUS)) {
+        Unary(UnaryOp.NEG, cursor.nested { parseUnary() })
+    } else {
+        parsePrimary()
+    }
 
     private fun parsePrimary(): Expr {
         val token = cursor.advance()
         return when (token.type) {
             TokenType.INTEGER, TokenType.DECIMAL, TokenType.STRING -> Literal(token.value)
+
             TokenType.TRUE -> Literal(true)
+
             TokenType.FALSE -> Literal(false)
+
             TokenType.NULL -> Literal(null)
+
             TokenType.IDENTIFIER, TokenType.QUOTED_IDENTIFIER -> ColumnRef(token.value as String)
+
             TokenType.LPAREN -> {
                 val inner = parse()
                 cursor.expect(TokenType.RPAREN, "')'")

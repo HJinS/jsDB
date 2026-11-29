@@ -8,11 +8,7 @@ import kotlin.math.floor
  * @param keys: 노드의 키
  * @param maxKeys: 노드가 가질 수 있는 최대 key 개수
 * */
-sealed class Node(
-    val isLeaf: Boolean,
-    internal val keys: MutableList<ByteArray>,
-    private val maxKeys: Int
-){
+sealed class Node(val isLeaf: Boolean, internal val keys: MutableList<ByteArray>, private val maxKeys: Int) {
 
     val keyView: List<ByteArray>
         get() = Collections.unmodifiableList(keys)
@@ -42,19 +38,21 @@ sealed class Node(
      * @param exactIndex Use this parameter to get the exact node from the leaf node.
      * @return Search result. Pair of index, isExist.
      * */
-    fun search(key: ByteArray, comparator: Comparator<ByteArray>, exactIndex: Boolean=false): Pair<Int, Boolean>{
+    fun search(key: ByteArray, comparator: Comparator<ByteArray>, exactIndex: Boolean = false): Pair<Int, Boolean> {
         val idx = keys.binarySearch(key, comparator)
-        return if(idx >= 0) {if(exactIndex) idx to true else idx+1 to true} else -(idx + 1) to false
+        return if (idx >= 0) {
+            if (exactIndex) idx to true else idx + 1 to true
+        } else {
+            -(idx + 1) to false
+        }
     }
 
-    fun isLeft(targetNode: Node, parentNode: InternalNode, keyIdx: Int): Boolean{
-        return try {
-            val rightChild = parentNode.moveToChild(keyIdx+1)
-            targetNode === rightChild
-        } catch (_: IndexOutOfBoundsException){
-            val leftChild = parentNode.moveToChild(keyIdx-1)
-            targetNode !== leftChild
-        }
+    fun isLeft(targetNode: Node, parentNode: InternalNode, keyIdx: Int): Boolean = try {
+        val rightChild = parentNode.moveToChild(keyIdx + 1)
+        targetNode === rightChild
+    } catch (_: IndexOutOfBoundsException) {
+        val leftChild = parentNode.moveToChild(keyIdx - 1)
+        targetNode !== leftChild
     }
 
     fun removeLastKey(): ByteArray = keys.removeLast()
@@ -85,7 +83,6 @@ sealed class Node(
     fun promotionKeyIdx() = floor(keys.size.toDouble() / 2.0).toInt()
     fun promotionKey() = keys[promotionKeyIdx()]
 
-
     /**
      * Order node and return separationKey by the following rule.
      * Separation Key:
@@ -94,9 +91,10 @@ sealed class Node(
      *
      * @return Triple<separationKey, leftNode, rightNode>
      * */
-    internal fun orderNode(targetNode: Node, parentNode: InternalNode, keyIdx: Int): Triple<Int, Node, Node> = if(isLeft(targetNode, parentNode, keyIdx)) {
-        Triple(keyIdx, this, targetNode)
-    } else {
-        Triple(keyIdx-1, targetNode, this)
-    }
+    internal fun orderNode(targetNode: Node, parentNode: InternalNode, keyIdx: Int): Triple<Int, Node, Node> =
+        if (isLeft(targetNode, parentNode, keyIdx)) {
+            Triple(keyIdx, this, targetNode)
+        } else {
+            Triple(keyIdx - 1, targetNode, this)
+        }
 }
