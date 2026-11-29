@@ -2,7 +2,6 @@ package storageEngine
 
 import config.IndexConfig
 import exception.StorageEngineException
-import java.util.concurrent.locks.ReentrantLock
 import storageEngine.lru.FrameNodePolicy
 import storageEngine.lru.ReplacementPolicy
 import storageEngine.page.Frame
@@ -11,6 +10,7 @@ import util.EngineErrorDetail
 import util.ErrorCode
 import util.INVALID_PAGE_ID
 import util.LockMode
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Buffer pool caching disk pages into an in-memory [Frame] array.
@@ -117,7 +117,8 @@ class BufferPoolManager(
                 replacer.pin(frameId)
             }
         } catch (e: Exception) {
-            throw StorageEngineException(ErrorCode.UNEXPECTED,
+            throw StorageEngineException(
+                ErrorCode.UNEXPECTED,
                 EngineErrorDetail(
                     pageId = pageId,
                     reason = "Something went wrong. Maybe buffer full exhausted.",
@@ -214,13 +215,15 @@ class BufferPoolManager(
             // free list's next pointer. A second frame for it would let the old one's eviction drop the new
             // mapping, so the old frame is reused instead. Checked before anything changes: nothing to undo.
             val cachedFrameId = pageTable[pageId]
-            if (cachedFrameId != null && frames[cachedFrameId].pinCount.get() > 0)
-                throw StorageEngineException(ErrorCode.PAGE_IN_USE,
+            if (cachedFrameId != null && frames[cachedFrameId].pinCount.get() > 0) {
+                throw StorageEngineException(
+                    ErrorCode.PAGE_IN_USE,
                     EngineErrorDetail(
                         pageId = pageId,
                         reason = "Page is currently in use (pin count > 0) and cannot be allocated again.",
-                    )
+                    ),
                 )
+            }
             frameId = cachedFrameId ?: getFreeFrameId()
             frame = frames[frameId]
             frame.latch.writeLock().lock()
@@ -236,7 +239,8 @@ class BufferPoolManager(
         } catch (e: StorageEngineException) {
             throw e
         } catch (e: Exception) {
-            throw StorageEngineException(ErrorCode.UNEXPECTED,
+            throw StorageEngineException(
+                ErrorCode.UNEXPECTED,
                 EngineErrorDetail(
                     pageId = pageId,
                     reason = "Something went wrong. Maybe buffer full exhausted.",
@@ -260,7 +264,8 @@ class BufferPoolManager(
                 } finally {
                     globalLatch.unlock()
                 }
-                throw StorageEngineException(ErrorCode.UNEXPECTED,
+                throw StorageEngineException(
+                    ErrorCode.UNEXPECTED,
                     EngineErrorDetail(
                         pageId = pageId,
                         reason = "Failed to write back dirty victim page $victimPageId before reuse.",
@@ -277,7 +282,8 @@ class BufferPoolManager(
             }
         } catch (e: Exception) {
             frame.latch.writeLock().unlock()
-            throw StorageEngineException(ErrorCode.UNEXPECTED,
+            throw StorageEngineException(
+                ErrorCode.UNEXPECTED,
                 EngineErrorDetail(
                     pageId = pageId,
                     reason = "Something went wrong. Maybe buffer full exhausted.",
@@ -302,11 +308,12 @@ class BufferPoolManager(
         try {
             frameId =
                 pageTable[pageId]
-                    ?: throw StorageEngineException(ErrorCode.PAGE_NOT_FOUND_IN_CACHE,
+                    ?: throw StorageEngineException(
+                        ErrorCode.PAGE_NOT_FOUND_IN_CACHE,
                         EngineErrorDetail(
                             pageId = pageId,
                             reason = "Unable to find page in buffer pool",
-                        )
+                        ),
                     )
             frame = frames[frameId]
             if (frame.pinCount.get() <= 0) return
@@ -329,11 +336,12 @@ class BufferPoolManager(
         try {
             frameId =
                 pageTable[pageId]
-                    ?: throw StorageEngineException(ErrorCode.PAGE_NOT_FOUND_IN_CACHE,
+                    ?: throw StorageEngineException(
+                        ErrorCode.PAGE_NOT_FOUND_IN_CACHE,
                         EngineErrorDetail(
                             pageId = pageId,
                             reason = "Unable to find page in buffer pool",
-                        )
+                        ),
                     )
             frame = frames[frameId]
             frame.latch.readLock().lock()
@@ -365,13 +373,15 @@ class BufferPoolManager(
         try {
             frameId = pageTable[pageId] ?: return
             frame = frames[frameId]
-            if (frame.pinCount.get() > 0)
-                throw StorageEngineException(ErrorCode.PAGE_IN_USE,
+            if (frame.pinCount.get() > 0) {
+                throw StorageEngineException(
+                    ErrorCode.PAGE_IN_USE,
                     EngineErrorDetail(
                         pageId = pageId,
                         reason = "Page is currently in use (pin count > 0) and cannot be deleted.",
-                    )
+                    ),
                 )
+            }
             frame.latch.writeLock().lock()
             try {
                 replacer.remove(frameId)
@@ -391,13 +401,13 @@ class BufferPoolManager(
     /** Total page count on disk (regardless of caching status; delegates to [DiskManager]). */
     fun getNumPages() = diskManager.getNumPages()
 
-    fun flushAllPage(){
+    fun flushAllPage() {
         frames.forEach { frame ->
-            if(frame.isDirty.get()){
+            if (frame.isDirty.get()) {
                 frame.latch.readLock().lock()
-                try{
+                try {
                     // Deliberately check isDirty flag again.
-                    if(frame.isDirty.get()){
+                    if (frame.isDirty.get()) {
                         diskManager.writePage(frame.pageId.get(), frame.data)
                         frame.isDirty.set(false)
                     }
@@ -408,6 +418,5 @@ class BufferPoolManager(
         }
     }
 
-    private fun getFreeFrameId() =
-        if (freeList.isEmpty()) replacer.evict() else freeList.removeFirst()
+    private fun getFreeFrameId() = if (freeList.isEmpty()) replacer.evict() else freeList.removeFirst()
 }

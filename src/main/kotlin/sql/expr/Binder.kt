@@ -1,7 +1,6 @@
 package sql.expr
 
 import exception.DatabaseException
-import java.math.BigDecimal
 import schema.ColumnType
 import schema.RowSchema
 import sql.ast.Between
@@ -19,6 +18,7 @@ import util.EntityType
 import util.ErrorCode
 import util.SQLErrorDetail
 import util.requireOrThrow
+import java.math.BigDecimal
 
 /** Binds [expr] (a WHERE-style condition) against [schema]. */
 fun bind(expr: Expr, schema: RowSchema): Predicate = Binder(schema).bind(expr)
@@ -40,7 +40,9 @@ class Binder(private val schema: RowSchema) {
             val (op, l, r) = expr
             when (op) {
                 BinaryOp.AND -> And(predicate(l), predicate(r))
+
                 BinaryOp.OR -> Or(predicate(l), predicate(r))
+
                 in listOf(BinaryOp.EQ, BinaryOp.NE, BinaryOp.LT, BinaryOp.LE, BinaryOp.GT, BinaryOp.GE) ->
                     compare(CompareOp.from(op)!!, value(l), value(r))
 
@@ -60,7 +62,7 @@ class Binder(private val schema: RowSchema) {
             val x = value(operand)
             val inRange = And(
                 compare(CompareOp.GE, x, value(low)),
-                compare(CompareOp.LE, x, value(high))
+                compare(CompareOp.LE, x, value(high)),
             )
             if (negated) Not(inRange) else inRange
         }
@@ -82,6 +84,7 @@ class Binder(private val schema: RowSchema) {
     /** [expr] sits where a value is expected. */
     private fun value(expr: Expr): ValueExpr = when (expr) {
         is Literal -> LiteralExpr(expr.value)
+
         is ColumnRef -> {
             val idx = schema.columnIndex(expr.name)
             ColumnExpr(idx, schema.rowColumns[idx].type)
@@ -94,7 +97,13 @@ class Binder(private val schema: RowSchema) {
 
         is Binary -> {
             val isCondition = expr.op == BinaryOp.AND || expr.op == BinaryOp.OR || CompareOp.from(expr.op) != null
-            throw if (isCondition) mismatch("expected a value but found a condition") else unsupported("arithmetic and concatenation")
+            throw if (isCondition) {
+                mismatch(
+                    "expected a value but found a condition",
+                )
+            } else {
+                unsupported("arithmetic and concatenation")
+            }
         }
 
         is Like -> throw unsupported("LIKE")
@@ -140,15 +149,17 @@ class Binder(private val schema: RowSchema) {
     }
 
     private enum class TypeGroup(val numeric: Boolean) {
-        INTEGER(true), DECIMAL(true), TEXT(false), BOOL(false)
+        INTEGER(true),
+        DECIMAL(true),
+        TEXT(false),
+        BOOL(false),
     }
 
     private fun mismatch(reason: String) =
         DatabaseException(ErrorCode.DATATYPE_MISMATCH, SQLErrorDetail(reason, entityType = EntityType.EXPRESSION))
 
-    private fun unsupported(what: String) =
-        DatabaseException(
-            ErrorCode.FEATURE_NOT_SUPPORTED,
-            SQLErrorDetail("$what is not supported", entityType = EntityType.EXPRESSION)
-        )
+    private fun unsupported(what: String) = DatabaseException(
+        ErrorCode.FEATURE_NOT_SUPPORTED,
+        SQLErrorDetail("$what is not supported", entityType = EntityType.EXPRESSION),
+    )
 }

@@ -13,15 +13,10 @@ import java.lang.System.currentTimeMillis
  * @param clock Function providing the current time. Defaults to [System.currentTimeMillis];
  *   injected in tests to freeze time.
  * */
-class PromotionRule(
-    private val lruOldBlocksTimeMs: Long,
-    private val clock: () -> Long = ::currentTimeMillis
-) {
+class PromotionRule(private val lruOldBlocksTimeMs: Long, private val clock: () -> Long = ::currentTimeMillis) {
     /**
      * @param node The node to check for promotion eligibility.
      * @return `true` if [lruOldBlocksTimeMs] has elapsed since `node.lastAccessTime` (set once, at creation).
      * */
-    fun isPromotable(node: LRUNode): Boolean {
-        return clock() - node.lastAccessTime > lruOldBlocksTimeMs
-    }
+    fun isPromotable(node: LRUNode): Boolean = clock() - node.lastAccessTime > lruOldBlocksTimeMs
 }

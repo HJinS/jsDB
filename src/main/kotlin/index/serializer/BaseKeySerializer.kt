@@ -36,9 +36,7 @@ import kotlin.uuid.Uuid
  * value-descending, and NULL is placed as the smallest possible byte on either side so it sorts
  * first (ASC) or last (DESC) — MySQL/SQLite convention. See `docs/index/range-scan-design.md`.
  * */
-abstract class BaseKeySerializer<K>(
-    protected val schema: IndexKeySchema,
-) : KeySerializer<K> {
+abstract class BaseKeySerializer<K>(protected val schema: IndexKeySchema) : KeySerializer<K> {
     /**
      * Encodes one column's [key] value for [indexColumn], byte-comparable and DESC-aware.
      *
@@ -50,10 +48,7 @@ abstract class BaseKeySerializer<K>(
      * keeps it correctly ordered relative to the (never-flipped) DESC-NULL byte: `0x01` flips to
      * `0xFE`, which is still less than NULL's `0xFF`, so NULL correctly stays last.
      * */
-    protected fun packKeyItem(
-        key: Any?,
-        indexColumn: IndexColumn,
-    ): ByteArray {
+    protected fun packKeyItem(key: Any?, indexColumn: IndexColumn): ByteArray {
         if (key == null) {
             return if (indexColumn.descending) byteArrayOf(0xFF.toByte()) else byteArrayOf(0x00)
         }
@@ -147,18 +142,15 @@ abstract class BaseKeySerializer<K>(
      * @return The decoded value (or null), and how many bytes of [bytes] starting at [offset] this
      *   column actually consumed — the caller advances its own offset by exactly that.
      * */
-    protected fun unpackKeyItem(
-        bytes: ByteArray,
-        offset: Int,
-        indexColumn: IndexColumn,
-    ): Pair<Any?, Int> {
+    protected fun unpackKeyItem(bytes: ByteArray, offset: Int, indexColumn: IndexColumn): Pair<Any?, Int> {
         var position = offset
         val bytesInverted = if (indexColumn.descending) bytes.invert() else bytes
         val nullFlag =
             try {
                 bytesInverted[position++]
             } catch (exception: IndexOutOfBoundsException) {
-                throw IndexException(ErrorCode.INVALID_BYTES,
+                throw IndexException(
+                    ErrorCode.INVALID_BYTES,
                     EngineErrorDetail(
                         reason = "Invalid bytes for serialization/deserialization.",
                     ),

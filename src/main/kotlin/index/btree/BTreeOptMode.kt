@@ -5,5 +5,5 @@ enum class BTreeOptMode {
     SELECT,
     INSERT,
     DELETE,
-    UPDATE
+    UPDATE,
 }

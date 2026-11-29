@@ -2,7 +2,6 @@ package sql.ast
 
 sealed interface Expr
 
-
 /** 리터럴. value: Long | BigDecimal | String | Boolean | null (SQL NULL) */
 data class Literal(val value: Any?) : Expr
 

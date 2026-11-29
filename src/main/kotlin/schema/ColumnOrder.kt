@@ -8,7 +8,4 @@ package schema
  *   agree is exactly what `Table.resolveScanDirection` checks to pick a plain FORWARD/BACKWARD
  *   tree walk.
  * */
-data class ColumnOrder(
-    val name: String,
-    val descending: Boolean
-)
+data class ColumnOrder(val name: String, val descending: Boolean)

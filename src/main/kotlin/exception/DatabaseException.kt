@@ -8,8 +8,6 @@ import util.SQLErrorDetail
  * table's schema (unknown column, incomparable types, a value where a condition belongs, not-yet-supported
  * features). Which failure it is, is told by [code].
  */
-class DatabaseException(
-    override val code: ErrorCode,
-    override val detail: SQLErrorDetail,
-    cause: Throwable? = null,
-) : RuntimeException(detail.toMessage(code), cause), CodedException
+class DatabaseException(override val code: ErrorCode, override val detail: SQLErrorDetail, cause: Throwable? = null) :
+    RuntimeException(detail.toMessage(code), cause),
+    CodedException

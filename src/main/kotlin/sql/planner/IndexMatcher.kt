@@ -63,21 +63,22 @@ fun matchIndex(
     schema: RowSchema,
     index: IndexRow,
     conditions: List<ColumnCondition>,
-    orderBy: List<ColumnOrder>
+    orderBy: List<ColumnOrder>,
 ): IndexMatch? {
-
     val byPosition: Map<Int, List<ColumnCondition>> = conditions.groupBy { it.column.index }
 
-    fun conditionsOn(column: IndexColumn): List<ColumnCondition> =
-        byPosition[schema.columnIndex(column.name)].orEmpty()
+    fun conditionsOn(column: IndexColumn): List<ColumnCondition> = byPosition[schema.columnIndex(column.name)].orEmpty()
 
     // 1) equality prefix
     val equalityValues = mutableListOf<Any?>()
     val consumed = mutableSetOf<Predicate>()
     for (column in index.keyColumns) {
         val (condition, value) = conditionsOn(column).firstNotNullOfOrNull { candidate ->
-            if (candidate.op != CompareOp.EQ) null
-            else coerceLiteral(candidate.value, column)?.let { candidate to it }
+            if (candidate.op != CompareOp.EQ) {
+                null
+            } else {
+                coerceLiteral(candidate.value, column)?.let { candidate to it }
+            }
         } ?: break
         equalityValues += value
         consumed += condition.source
@@ -85,19 +86,23 @@ fun matchIndex(
 
     // 2) range column: the next key column, with at most one limit per side
     val rangeColumn = index.keyColumns.getOrNull(equalityValues.size)
-    var valueLower: Edge? = null   // `col > x` / `col >= x`
-    var valueUpper: Edge? = null   // `col < x` / `col <= x`
+    var valueLower: Edge? = null // `col > x` / `col >= x`
+    var valueUpper: Edge? = null // `col < x` / `col <= x`
     if (rangeColumn != null) {
         for ((_, op, value) in conditionsOn(rangeColumn)) {
             val inclusive = op == CompareOp.GE || op == CompareOp.LE
             when (op) {
                 CompareOp.GT, CompareOp.GE ->
-                    if (valueLower == null) valueLower =
-                        coerceLiteral(value, rangeColumn)?.let { Edge(it, inclusive) }
+                    if (valueLower == null) {
+                        valueLower =
+                            coerceLiteral(value, rangeColumn)?.let { Edge(it, inclusive) }
+                    }
 
                 CompareOp.LT, CompareOp.LE ->
-                    if (valueUpper == null) valueUpper =
-                        coerceLiteral(value, rangeColumn)?.let { Edge(it, inclusive) }
+                    if (valueUpper == null) {
+                        valueUpper =
+                            coerceLiteral(value, rangeColumn)?.let { Edge(it, inclusive) }
+                    }
 
                 else -> {}
             }
@@ -112,7 +117,13 @@ fun matchIndex(
     val hasRange = valueLower != null || valueUpper != null
 
     // 3) bounds, in the index's byte order: a DESC column stores larger values first, so its limits swap sides
-    val (byteLower, byteUpper) = if (rangeColumn?.descending == true) valueUpper to valueLower else valueLower to valueUpper
+    val (byteLower, byteUpper) = if (rangeColumn?.descending ==
+        true
+    ) {
+        valueUpper to valueLower
+    } else {
+        valueLower to valueUpper
+    }
 
     fun bound(edge: Edge?): Bound<List<Any?>> = when {
         edge != null -> Bound(equalityValues + edge.value, edge.inclusive)
@@ -152,13 +163,12 @@ fun matchIndex(
  *
  * If two candidates are equal on all four keys, the one that comes **first** in [matches] wins.
  */
-fun chooseBest(matches: List<IndexMatch>): IndexMatch? =
-    matches.maxWithOrNull(
-        compareBy<IndexMatch> { it.equalityCount }
-            .thenBy { it.rangeColumn != null }
-            .thenBy { it.satisfiesOrderBy }
-            .thenBy { it.index.isPrimary || it.index.isUnique }
-    )
+fun chooseBest(matches: List<IndexMatch>): IndexMatch? = matches.maxWithOrNull(
+    compareBy<IndexMatch> { it.equalityCount }
+        .thenBy { it.rangeColumn != null }
+        .thenBy { it.satisfiesOrderBy }
+        .thenBy { it.index.isPrimary || it.index.isUnique },
+)
 
 /**
  * Whether walking an index whose first [equalityCount] key columns are pinned produces [orderBy] without a Sort. This
@@ -176,7 +186,9 @@ fun satisfiesOrder(keyColumns: List<IndexColumn>, orderBy: List<ColumnOrder>, eq
     if (orderBy.size > free.size) return false
 
     val paired = free.zip(orderBy)
-    return paired.all { (column, order) -> column.name == order.name }
-            && (paired.all { (column, order) -> column.descending == order.descending }
-            || paired.all { (column, order) -> column.descending != order.descending })
+    return paired.all { (column, order) -> column.name == order.name } &&
+        (
+            paired.all { (column, order) -> column.descending == order.descending } ||
+                paired.all { (column, order) -> column.descending != order.descending }
+            )
 }

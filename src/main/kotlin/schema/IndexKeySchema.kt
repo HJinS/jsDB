@@ -1,5 +1,3 @@
 package schema
 
-data class IndexKeySchema(
-    val indexColumns: List<IndexColumn>
-)
+data class IndexKeySchema(val indexColumns: List<IndexColumn>)

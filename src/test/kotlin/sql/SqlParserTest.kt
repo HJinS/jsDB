@@ -21,13 +21,16 @@ class SqlParserTest :
 
             `when`("given the same SQL twice") {
                 then("the results are equal") {
-                    SqlParser.parse("select a from t where a = 1") shouldBe SqlParser.parse("select a from t where a = 1")
+                    SqlParser.parse("select a from t where a = 1") shouldBe
+                        SqlParser.parse("select a from t where a = 1")
                 }
             }
 
             `when`("the lexer rejects the input") {
                 then("the lexer's error propagates") {
-                    shouldThrowCode<SqlSyntaxException>(ErrorCode.UNTERMINATED_STRING) { SqlParser.parse("select 'abc") }
+                    shouldThrowCode<SqlSyntaxException>(ErrorCode.UNTERMINATED_STRING) {
+                        SqlParser.parse("select 'abc")
+                    }
                 }
             }
 

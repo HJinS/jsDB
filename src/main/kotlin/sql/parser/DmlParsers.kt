@@ -7,18 +7,19 @@ import sql.ast.Insert
 import sql.ast.Update
 import sql.lexer.TokenType
 
-internal class InsertParser(
-    private val cursor: TokenCursor,
-    private val expressions: ExpressionParser,
-) : StatementParser {
+internal class InsertParser(private val cursor: TokenCursor, private val expressions: ExpressionParser) :
+    StatementParser {
 
     override fun parse(): Insert {
         cursor.expect(TokenType.INSERT, "INSERT")
         cursor.expect(TokenType.INTO, "INTO")
         val table = cursor.expectIdentifier()
         val columns =
-            if (cursor.current.type == TokenType.LPAREN) cursor.parenthesizedList { cursor.expectIdentifier() }
-            else null
+            if (cursor.current.type == TokenType.LPAREN) {
+                cursor.parenthesizedList { cursor.expectIdentifier() }
+            } else {
+                null
+            }
         cursor.expect(TokenType.VALUES, "VALUES")
         val rows = cursor.commaSeparated { parseRow() }
         return Insert(table, columns, rows)
@@ -27,10 +28,8 @@ internal class InsertParser(
     private fun parseRow(): List<Expr> = cursor.parenthesizedList { expressions.parse() }
 }
 
-internal class UpdateParser(
-    private val cursor: TokenCursor,
-    private val expressions: ExpressionParser,
-) : StatementParser {
+internal class UpdateParser(private val cursor: TokenCursor, private val expressions: ExpressionParser) :
+    StatementParser {
 
     override fun parse(): Update {
         cursor.expect(TokenType.UPDATE, "UPDATE")
@@ -47,10 +46,8 @@ internal class UpdateParser(
     }
 }
 
-internal class DeleteParser(
-    private val cursor: TokenCursor,
-    private val expressions: ExpressionParser,
-) : StatementParser {
+internal class DeleteParser(private val cursor: TokenCursor, private val expressions: ExpressionParser) :
+    StatementParser {
 
     override fun parse(): Delete {
         cursor.expect(TokenType.DELETE, "DELETE")

@@ -1,6 +1,5 @@
 package storageEngine.lru
 
-
 /**
  * ```
  *       ---------       ---------       ---------       ---------       ---------       ---------
@@ -27,7 +26,7 @@ internal class DoublyLinkedList {
      * On an empty list, `head.next` points at the `tail` sentinel itself, so `count == 0` must be
      * checked first to avoid mistaking the sentinel for a real node and returning it.
      * */
-    fun getFirst(): LRUNode? = if(count == 0) null else head.next
+    fun getFirst(): LRUNode? = if (count == 0) null else head.next
 
     /**
      * @return The real data node right before tail (the longest-untouched one), or `null` if the
@@ -36,7 +35,7 @@ internal class DoublyLinkedList {
      * On an empty list, `tail.prev` points at the `head` sentinel itself, so the same `count == 0`
      * guard as [getFirst] is needed.
      * */
-    fun getLast(): LRUNode? = if(count == 0) null else tail.prev
+    fun getLast(): LRUNode? = if (count == 0) null else tail.prev
 
     /**
      * Checks whether [node] is the tail sentinel rather than real data. Used to prevent a
@@ -53,7 +52,7 @@ internal class DoublyLinkedList {
      *
      * @param node The node to remove.
      * */
-    fun remove(node: LRUNode){
+    fun remove(node: LRUNode) {
         val prevFrame = node.prev!!
         val nextFrame = node.next!!
         prevFrame.next = nextFrame
@@ -61,10 +60,9 @@ internal class DoublyLinkedList {
         count--
     }
 
-
     /** @return Removes and returns the node right before tail, or `null` if the list is empty. */
-    fun removeLast(): LRUNode?{
-        if(count == 0) return null
+    fun removeLast(): LRUNode? {
+        if (count == 0) return null
         val lastFrame = tail.prev!!
         val newLastFrame = lastFrame.prev!!
         newLastFrame.next = tail
@@ -80,7 +78,7 @@ internal class DoublyLinkedList {
      * @param targetNode The already-listed reference node; `node` is inserted right before it
      *   (toward head).
      * */
-    fun add(node: LRUNode, targetNode: LRUNode){
+    fun add(node: LRUNode, targetNode: LRUNode) {
         val prevFrame = targetNode.prev!!
         prevFrame.next = node
         targetNode.prev = node
@@ -94,7 +92,7 @@ internal class DoublyLinkedList {
      *
      * @param node The node to insert. Must not already be in the list.
      * */
-    fun addFirst(node: LRUNode){
+    fun addFirst(node: LRUNode) {
         val insertPoint = head.next!!
         head.next = node
         insertPoint.prev = node
@@ -108,7 +106,7 @@ internal class DoublyLinkedList {
      *
      * @param node The node to insert. Must not already be in the list.
      * */
-    fun addLast(node: LRUNode){
+    fun addLast(node: LRUNode) {
         val insertPoint = tail.prev!!
         tail.prev = node
         insertPoint.next = node
@@ -123,9 +121,9 @@ internal class DoublyLinkedList {
      *
      * @param action The action to run for each node.
      * */
-    internal fun forEach(action: (LRUNode) -> Unit){
+    internal fun forEach(action: (LRUNode) -> Unit) {
         var nodePointer = head.next
-        while(nodePointer?.next != null){
+        while (nodePointer?.next != null) {
             action(nodePointer)
             nodePointer = nodePointer.next
         }
@@ -135,20 +133,20 @@ internal class DoublyLinkedList {
      * @param frameId The frame id to look for.
      * @return The matching [LRUNode], or `null` if none.
      * */
-    internal fun findNode(frameId: Int): LRUNode?{
+    internal fun findNode(frameId: Int): LRUNode? {
         var nodePointer = head.next
-        while(nodePointer?.next != null){
-            if(nodePointer.frameId == frameId)  return nodePointer
+        while (nodePointer?.next != null) {
+            if (nodePointer.frameId == frameId) return nodePointer
             nodePointer = nodePointer.next
         }
         return null
     }
 
     /** @return The frame ids listed in head-to-tail order. */
-    internal fun traverseIds(): List<Int>{
+    internal fun traverseIds(): List<Int> {
         val result = mutableListOf<Int>()
         var nodePointer = head.next
-        while(nodePointer?.next != null){
+        while (nodePointer?.next != null) {
             result.addLast(nodePointer.frameId)
             nodePointer = nodePointer.next
         }

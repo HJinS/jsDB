@@ -19,8 +19,8 @@ data class IndexColumn(
     val type: ColumnType,
     val descending: Boolean,
     val localeTag: String? = null,
-    val collationStrength: Int? = null
-){
+    val collationStrength: Int? = null,
+) {
     /**
      * Lazily-built [Collator] for [localeTag], or null for plain byte order.
      *

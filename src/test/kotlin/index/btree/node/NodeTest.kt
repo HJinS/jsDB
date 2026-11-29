@@ -6,10 +6,10 @@ import helper.shouldThrowCode
 import index.btree.BTreeOptMode
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
-import java.nio.ByteBuffer
 import storageEngine.page.SlottedPage
 import util.ErrorCode
 import util.PageType
+import java.nio.ByteBuffer
 
 /**
  * Issue #59: [Node.isSafeNode]'s UPDATE branch must check both [Node.hasSurplusKey] (a same-node
@@ -36,7 +36,7 @@ class NodeTest :
         }
 
         given(
-            "a leaf node with enough keys to be safe from underflow (hasSurplusKey), but not enough free space for the new value"
+            "a leaf node with enough keys to be safe from underflow (hasSurplusKey), but not enough free space for the new value",
         ) {
             val node = buildLeaf(recordCount = 3) // > maxKeys/2 (2) -> hasSurplusKey true
             `when`("checking isSafeNode for UPDATE with an oversized value") {
@@ -53,7 +53,7 @@ class NodeTest :
         }
 
         given(
-            "a leaf node without enough keys to be safe from underflow, even though the new value fits"
+            "a leaf node without enough keys to be safe from underflow, even though the new value fits",
         ) {
             val node = buildLeaf(recordCount = 1) // <= maxKeys/2 (2) -> hasSurplusKey false
             `when`("checking isSafeNode for UPDATE with a value that fits") {

@@ -1,5 +1,6 @@
 package util
 
+import exception.IndexException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -8,8 +9,6 @@ import kotlin.experimental.inv
 import kotlin.experimental.xor
 import kotlin.text.toByteArray
 import kotlin.uuid.Uuid
-import exception.IndexException
-
 
 /**
  * Stores small numbers in a small amount of space and large numbers in more
@@ -28,7 +27,7 @@ import exception.IndexException
  *  * third: 10000000 11010100 10101010
  *  * fourth: 10000000 11010100 10101010 00000101
  * */
-fun encodeVarInt(value: Int): ByteArray{
+fun encodeVarInt(value: Int): ByteArray {
     var v = value
     val output = mutableListOf<Byte>()
     do {
@@ -64,12 +63,14 @@ fun decodeVarInt(bytes: ByteArray, offset: Int = 0): Pair<Int, Int> {
 
     while (true) {
         // Check whether we've run past the end of the array.
-        if (pos >= bytes.size)
-            throw IndexException(ErrorCode.POSITION_OUT_OF_BOUNDS,
+        if (pos >= bytes.size) {
+            throw IndexException(
+                ErrorCode.POSITION_OUT_OF_BOUNDS,
                 EngineErrorDetail(
-                    reason = "Position $pos should be less than total byte size ${bytes.size}."
-                )
+                    reason = "Position $pos should be less than total byte size ${bytes.size}.",
+                ),
             )
+        }
 
         val byte = bytes[pos].toInt() and 0xFF
         // Grab the byte to decode from the ByteArray and convert it to an unsigned int (only the
@@ -96,9 +97,9 @@ fun decodeVarInt(bytes: ByteArray, offset: Int = 0): Pair<Int, Int> {
  * Indexes are sorted ascending by default. To sort a column DESC instead, the stored bytes are bit-inverted.
  * 0xFF = 0000 0000 0000 0000 0000 0000 1111 1111
  * */
-fun ByteArray.invert(): ByteArray{
+fun ByteArray.invert(): ByteArray {
     val resultBytes = ByteArray(this.size)
-    for(idx in this.indices){
+    for (idx in this.indices) {
         resultBytes[idx] = this[idx].inv()
     }
     return resultBytes
@@ -109,19 +110,19 @@ fun ByteArray.invert(): ByteArray{
  * For ASC/DESC, this is used by multiplying the cmp result by -1
  *  - inverting could otherwise corrupt the result.
  * */
-fun Int.encodeSortable(): ByteArray{
+fun Int.encodeSortable(): ByteArray {
     val sortableBits = this xor Int.MIN_VALUE
     val bytes = ByteBuffer.allocate(Int.SIZE_BYTES).order(ByteOrder.BIG_ENDIAN).putInt(sortableBits).array()
     return escapeZeroBytes(bytes)
 }
 
-fun Long.encodeSortable(): ByteArray{
+fun Long.encodeSortable(): ByteArray {
     val sortableBits = this xor Long.MIN_VALUE
     val bytes = ByteBuffer.allocate(Long.SIZE_BYTES).order(ByteOrder.BIG_ENDIAN).putLong(sortableBits).array()
     return escapeZeroBytes(bytes)
 }
 
-fun Short.encodeSortable(): ByteArray{
+fun Short.encodeSortable(): ByteArray {
     val sortableBits = this xor Short.MIN_VALUE
     val bytes = ByteBuffer.allocate(Short.SIZE_BYTES).order(ByteOrder.BIG_ENDIAN).putShort(sortableBits).array()
     return escapeZeroBytes(bytes)
@@ -134,13 +135,11 @@ fun Byte.encodeSortable(): ByteArray {
 }
 
 fun Boolean.encodeSortable(): ByteArray {
-    val rawByte = if(this) 1.toByte() else 0.toByte()
+    val rawByte = if (this) 1.toByte() else 0.toByte()
     return escapeZeroBytes(byteArrayOf(rawByte))
 }
 
-fun Uuid.encodeSortable(): ByteArray{
-    return escapeZeroBytes(this.toByteArray())
-}
+fun Uuid.encodeSortable(): ByteArray = escapeZeroBytes(this.toByteArray())
 
 /**
  * Takes the bit representation
@@ -151,30 +150,29 @@ fun Uuid.encodeSortable(): ByteArray{
  *  - inverting could otherwise corrupt the result.
  * */
 
-fun Float.encodeSortable(): ByteArray{
+fun Float.encodeSortable(): ByteArray {
     val bits = this.toRawBits()
-    val sortableBits = if(this > 0f) bits xor Int.MIN_VALUE else bits.inv()
+    val sortableBits = if (this > 0f) bits xor Int.MIN_VALUE else bits.inv()
     val bytes = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(sortableBits).array()
     return escapeZeroBytes(bytes)
 }
 
-fun Double.encodeSortable(): ByteArray{
+fun Double.encodeSortable(): ByteArray {
     val bits = this.toRawBits()
-    val sortableBits = if(this > 0.0) bits xor Long.MIN_VALUE else bits.inv()
+    val sortableBits = if (this > 0.0) bits xor Long.MIN_VALUE else bits.inv()
     val bytes = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(sortableBits).array()
     return escapeZeroBytes(bytes)
 }
-
 
 /**
  * Escapes any `0x00` byte as `0x00 0xFF`, and appends a termination mark.
  *
  * */
-fun escapeZeroBytes(bytes: ByteArray): ByteArray{
+fun escapeZeroBytes(bytes: ByteArray): ByteArray {
     val length = bytes.size
     var zeroByteCount = 0
-    for(idx in 0 until length){
-        if(bytes[idx] == 0.toByte()) zeroByteCount++
+    for (idx in 0 until length) {
+        if (bytes[idx] == 0.toByte()) zeroByteCount++
     }
 
     // get extra byte for termination mark used later
@@ -183,22 +181,22 @@ fun escapeZeroBytes(bytes: ByteArray): ByteArray{
     var targetBytesIdx = 0
     var lengthToCopy = length
 
-    while(sourceBytesIdx < length){
+    while (sourceBytesIdx < length) {
         var nextZeroIndex = -1
 
-        if(zeroByteCount > 0 ){
-            for(idx in sourceBytesIdx until length){
-                if(bytes[idx] == 0.toByte()){
+        if (zeroByteCount > 0) {
+            for (idx in sourceBytesIdx until length) {
+                if (bytes[idx] == 0.toByte()) {
                     nextZeroIndex = idx
                     break
                 }
             }
-            lengthToCopy = if(nextZeroIndex == -1) length - sourceBytesIdx else nextZeroIndex - sourceBytesIdx
+            lengthToCopy = if (nextZeroIndex == -1) length - sourceBytesIdx else nextZeroIndex - sourceBytesIdx
         }
 
         System.arraycopy(bytes, sourceBytesIdx, resultBytes, targetBytesIdx, lengthToCopy)
         targetBytesIdx += lengthToCopy
-        if(nextZeroIndex == -1){
+        if (nextZeroIndex == -1) {
             break
         } else {
             resultBytes[targetBytesIdx++] = 0x00
@@ -215,32 +213,30 @@ fun escapeZeroBytes(bytes: ByteArray): ByteArray{
  * the end so lexicographic comparison works directly. If a `0x00` appears inside the string
  * itself, it's escaped as `0x00 0xFF`.
  * */
-fun String.encodeSortable(collator: Collator?): ByteArray{
+fun String.encodeSortable(collator: Collator?): ByteArray {
     val bytes = collator?.getCollationKey(this)?.toByteArray() ?: this.toByteArray(StandardCharsets.UTF_8)
     return escapeZeroBytes(bytes)
 }
 
 fun ByteArray.encodeSortable() = escapeZeroBytes(this)
 
-
-fun ByteArray.decodeSortableInt(): Int{
+fun ByteArray.decodeSortableInt(): Int {
     val unEscaped = unescapeZeroBytes(this)
     val sortableBits = ByteBuffer.wrap(unEscaped).order(ByteOrder.BIG_ENDIAN).int
     return sortableBits xor Int.MIN_VALUE
 }
 
-fun ByteArray.decodeSortableLong(): Long{
+fun ByteArray.decodeSortableLong(): Long {
     val unEscaped = unescapeZeroBytes(this)
     val sortableBits = ByteBuffer.wrap(unEscaped).order(ByteOrder.BIG_ENDIAN).long
     return sortableBits xor Long.MIN_VALUE
 }
 
-fun ByteArray.decodeSortableShort(): Short{
+fun ByteArray.decodeSortableShort(): Short {
     val unEscaped = unescapeZeroBytes(this)
     val sortableBits = ByteBuffer.wrap(unEscaped).order(ByteOrder.BIG_ENDIAN).short
     return sortableBits xor Short.MIN_VALUE
 }
-
 
 fun ByteArray.decodeSortableByte(): Byte {
     val unEscaped = unescapeZeroBytes(this)
@@ -252,17 +248,17 @@ fun ByteArray.decodeSortableByte(): Byte {
  * Applies the encoding rule in reverse: since a positive value had its MSB set to 1, a negative
  * `sortableBits` (meaning the original was positive) is restored via xor.
  * */
-fun ByteArray.decodeSortableFloat(): Float{
+fun ByteArray.decodeSortableFloat(): Float {
     val unEscaped = unescapeZeroBytes(this)
     val sortableBits = ByteBuffer.wrap(unEscaped).order(ByteOrder.BIG_ENDIAN).int
-    val originalBits = if(sortableBits < 0) sortableBits xor Int.MIN_VALUE else sortableBits.inv()
+    val originalBits = if (sortableBits < 0) sortableBits xor Int.MIN_VALUE else sortableBits.inv()
     return Float.fromBits(originalBits)
 }
 
-fun ByteArray.decodeSortableDouble(): Double{
+fun ByteArray.decodeSortableDouble(): Double {
     val unEscaped = unescapeZeroBytes(this)
     val sortableBits = ByteBuffer.wrap(unEscaped).order(ByteOrder.BIG_ENDIAN).long
-    val originalBits = if(sortableBits < 0) sortableBits xor Long.MIN_VALUE else sortableBits.inv()
+    val originalBits = if (sortableBits < 0) sortableBits xor Long.MIN_VALUE else sortableBits.inv()
     return Double.fromBits(originalBits)
 }
 
@@ -271,29 +267,30 @@ fun ByteArray.decodeSortableBoolean(): Boolean {
     return unEscaped.toInt() != 0
 }
 
-
-fun ByteArray.decodeSortableUUID(): Uuid{
+fun ByteArray.decodeSortableUUID(): Uuid {
     val unEscaped = unescapeZeroBytes(this)
-    if(unEscaped.size != 16)
-        throw IndexException(ErrorCode.INVALID_UUID_LENGTH,
+    if (unEscaped.size != 16) {
+        throw IndexException(
+            ErrorCode.INVALID_UUID_LENGTH,
             EngineErrorDetail(
-                reason = "UUID should be 16 bytes, but got ${unEscaped.size}"
-            )
+                reason = "UUID should be 16 bytes, but got ${unEscaped.size}",
+            ),
         )
+    }
 
     return Uuid.fromByteArray(unEscaped)
 }
 
-fun unescapeZeroBytes(bytes: ByteArray): ByteArray{
+fun unescapeZeroBytes(bytes: ByteArray): ByteArray {
     var fromIdx = 0
     var toIdx = 0
     val size = bytes.size
     var validCharCount = 0
-    while (fromIdx  < size){
+    while (fromIdx < size) {
         val byte = bytes[fromIdx]
-        if(fromIdx + 1 < size && byte == 0x00.toByte() && bytes[fromIdx+1] == 0xFF.toByte()){
+        if (fromIdx + 1 < size && byte == 0x00.toByte() && bytes[fromIdx + 1] == 0xFF.toByte()) {
             fromIdx++
-        } else if(byte == 0x00.toByte()) {
+        } else if (byte == 0x00.toByte()) {
             break
         }
         bytes[toIdx] = byte
@@ -312,11 +309,11 @@ fun unescapeZeroBytes(bytes: ByteArray): ByteArray{
  * transform is lossy by design (that's what makes it byte-comparable). Returns a hex-dump
  * placeholder in that case instead; see [schema.IndexColumn.collation] for where this matters.
  * */
-fun ByteArray.decodeSortableString(collator: Collator?): String{
+fun ByteArray.decodeSortableString(collator: Collator?): String {
     val unescaped = unescapeZeroBytes(this)
-    return if (collator != null){
+    return if (collator != null) {
         "[CollationKey(${unescaped.joinToString(""){ "%02x".format(it) }})]"
-    } else{
+    } else {
         unescaped.toString(StandardCharsets.UTF_8)
     }
 }

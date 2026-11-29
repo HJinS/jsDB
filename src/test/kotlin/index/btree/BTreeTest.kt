@@ -11,9 +11,6 @@ import index.serializer.MultiColumnKeySerializer
 import index.serializer.ValueSerializer
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
-import java.io.File
-import java.time.LocalDate
-import kotlin.uuid.Uuid
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.serializer
 import schema.ColumnType
@@ -26,6 +23,9 @@ import storageEngine.MetaPageManager
 import storageEngine.StorageManager
 import storageEngine.lru.FrameNodePolicy
 import util.INVALID_PAGE_ID
+import java.io.File
+import java.time.LocalDate
+import kotlin.uuid.Uuid
 
 /**
  * Test-only wrapper pairing a byte-only [BTree] with the key/value serializers, so existing test
@@ -55,10 +55,9 @@ class TypedBTree<T : Any>(
     fun search(key: List<Any?>): T? =
         btree.search(keySerializer.serialize(key))?.let { valueSerializer.deserialize(it).first }
 
-    fun traverse(): List<Pair<List<Any?>, T>> =
-        btree.traverse().map { (k, v) ->
-            keySerializer.deserialize(k) to valueSerializer.deserialize(v).first
-        }
+    fun traverse(): List<Pair<List<Any?>, T>> = btree.traverse().map { (k, v) ->
+        keySerializer.deserialize(k) to valueSerializer.deserialize(v).first
+    }
 
     fun printTree() {
         btree.printTree { bytes -> keySerializer.format(keySerializer.deserialize(bytes)) }
@@ -70,11 +69,7 @@ class TypedBTree<T : Any>(
      * [database.Table]'s open/closed boundary construction, which lives above this layer entirely
      * and is covered by `TableTest` instead.
      */
-    fun scan(
-        key: ByteArray?,
-        direction: ScanDirection,
-        boundGiven: Boolean,
-    ): List<Pair<List<Any?>, T>> {
+    fun scan(key: ByteArray?, direction: ScanDirection, boundGiven: Boolean): List<Pair<List<Any?>, T>> {
         val cursor = btree.search(key, direction, boundGiven) ?: return emptyList()
         val result = mutableListOf<Pair<List<Any?>, T>>()
         cursor.use {
@@ -127,7 +122,7 @@ class BTreeTest :
                     listOf(
                         IndexColumn("count", ColumnType.INT, descending = false),
                         IndexColumn("largeCount", ColumnType.LONG, descending = false),
-                    )
+                    ),
                 )
             val btree = initData<IDData>(schema)
 
@@ -442,7 +437,7 @@ class BTreeTest :
                     listOf(
                         IndexColumn("name", ColumnType.STRING, descending = false),
                         IndexColumn("date", ColumnType.LOCAL_DATE, descending = false),
-                    )
+                    ),
                 )
             val btree = initData<UserData>(schema)
 
@@ -686,7 +681,7 @@ class BTreeTest :
                     listOf(
                         IndexColumn("id", ColumnType.INT, descending = false),
                         IndexColumn("longId", ColumnType.LONG, descending = false),
-                    )
+                    ),
                 )
             val btree = initData<IDData>(schema)
             val dummyData = mutableListOf<IDData>()
@@ -780,8 +775,7 @@ class BTreeTest :
                     }
                     if (expectedMap.size >= 10) {
                         then("loop $idx: remaining keys are still searchable") {
-                            expectedMap.entries.shuffled().take(10).forEach { (key, expectedValue)
-                                ->
+                            expectedMap.entries.shuffled().take(10).forEach { (key, expectedValue) ->
                                 btree.search(key) shouldBe expectedValue
                             }
                         }
@@ -798,7 +792,7 @@ class BTreeTest :
                     listOf(
                         IndexColumn("id", ColumnType.INT, descending = false),
                         IndexColumn("longId", ColumnType.LONG, descending = false),
-                    )
+                    ),
                 )
             val btree = initData<IDData>(schema)
 
@@ -853,7 +847,7 @@ class BTreeTest :
                     btree.search(newKey) shouldBe newValue
                 }
                 then(
-                    "every other previously-inserted key is still searchable(ancestor separator wasn't corrupted)"
+                    "every other previously-inserted key is still searchable(ancestor separator wasn't corrupted)",
                 ) {
                     for (i in 2 until 20) {
                         btree.search(listOf<Number>(i, 0L)) shouldBe IDData(i, 0L)
@@ -903,7 +897,7 @@ class BTreeTest :
 
             `when`("scanning BACKWARD from an explicit upper bound") {
                 then(
-                    "every entry from that key down to the tree's left edge comes back in reverse order"
+                    "every entry from that key down to the tree's left edge comes back in reverse order",
                 ) {
                     // BACKWARD seek is inclusive via serializeUpper (see serializeBound's table) —
                     // plain serialize(15) would seek to just *before* 15, excluding it.
@@ -966,7 +960,7 @@ class BTreeTest :
 
             `when`("scanning FORWARD from the middle, crossing several leaf boundaries") {
                 then(
-                    "every entry from that point to the end comes back in order, none skipped or duplicated"
+                    "every entry from that point to the end comes back in order, none skipped or duplicated",
                 ) {
                     val key = btree.keySerializer.serialize(listOf(300L))
                     val result = btree.scan(key, ScanDirection.FORWARD, boundGiven = true)
@@ -1051,10 +1045,10 @@ class BTreeTest :
             btree.insert(listOf(null), ScanData(null))
 
             `when`(
-                "computing serializeUpper for a value that is exactly NULL on this DESC column"
+                "computing serializeUpper for a value that is exactly NULL on this DESC column",
             ) {
                 then(
-                    "it returns null — that NULL group already sits at the tree's physical right edge"
+                    "it returns null — that NULL group already sits at the tree's physical right edge",
                 ) {
                     btree.keySerializer.serializeUpper(listOf(null)) shouldBe null
                 }
@@ -1062,7 +1056,7 @@ class BTreeTest :
 
             `when`("seeking BACKWARD with that null successor") {
                 then(
-                    "it falls back to the tree's rightmost leaf, landing on the NULL entry itself"
+                    "it falls back to the tree's rightmost leaf, landing on the NULL entry itself",
                 ) {
                     val result = btree.scan(null, ScanDirection.BACKWARD, boundGiven = true)
                     result.first().second.priority shouldBe null

@@ -3,33 +3,28 @@ package index.btree.node
 import config.IndexConfig
 import exception.IndexException
 import exception.catchCode
-import util.EngineErrorDetail
 import index.btree.BTreeOptMode
 import storageEngine.page.SlottedPage
+import util.EngineErrorDetail
 import util.ErrorCode
 import util.PageType
 import kotlin.math.floor
 
-abstract class Node(
-    val indexConfig: IndexConfig,
-    val page: SlottedPage,
-){
+abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
 
     companion object {
-        fun from(
-            indexConfig: IndexConfig,
-            page: SlottedPage
-        ): Node{
-            return when(page.type){
-                PageType.LEAF_NODE -> LeafNode(indexConfig, page)
-                PageType.INTERNAL_NODE -> InternalNode(indexConfig, page)
-                else -> throw IndexException(ErrorCode.INVALID_NODE_TYPE,
-                    EngineErrorDetail(
-                        pageType = page.type,
-                        reason = "Invalid node type"
-                    )
-                )
-            }
+        fun from(indexConfig: IndexConfig, page: SlottedPage): Node = when (page.type) {
+            PageType.LEAF_NODE -> LeafNode(indexConfig, page)
+
+            PageType.INTERNAL_NODE -> InternalNode(indexConfig, page)
+
+            else -> throw IndexException(
+                ErrorCode.INVALID_NODE_TYPE,
+                EngineErrorDetail(
+                    pageType = page.type,
+                    reason = "Invalid node type",
+                ),
+            )
         }
     }
 
@@ -38,9 +33,7 @@ abstract class Node(
             override val size: Int
                 get() = page.recordCount
 
-            override fun get(index: Int): ByteArray {
-                return page.getData(index).first
-            }
+            override fun get(index: Int): ByteArray = page.getData(index).first
         }
 
     open val valueView: List<ByteArray>
@@ -48,9 +41,7 @@ abstract class Node(
             override val size: Int
                 get() = page.recordCount
 
-            override fun get(index: Int): ByteArray {
-                return page.getData(index).second
-            }
+            override fun get(index: Int): ByteArray = page.getData(index).second
         }
 
     val isLeaf: Boolean
@@ -94,30 +85,32 @@ abstract class Node(
      * @param exactIndex Use this parameter to get the exact node from the leaf node.
      * @return Search result. Pair of index, isExist.
      * */
-    fun search(key: ByteArray, exactIndex: Boolean=false): Pair<Int, Boolean>{
+    fun search(key: ByteArray, exactIndex: Boolean = false): Pair<Int, Boolean> {
         val idx = page.binarySearch(key)
-        return if(idx >= 0) {if(exactIndex) idx to true else idx+1 to true} else -(idx + 1) to false
-    }
-
-    fun isLeft(targetPageId: Long, parentNode: InternalNode, keyIdx: Int): Boolean{
-        return catchCode(
-            ErrorCode.SLOT_OUT_OF_BOUND,
-            onCaught = {
-                val leftChildId = parentNode.childPageId(keyIdx - 1)
-                targetPageId != leftChildId
-            },
-        ) {
-            val rightChildId = parentNode.childPageId(keyIdx + 1)
-            targetPageId == rightChildId
+        return if (idx >= 0) {
+            if (exactIndex) idx to true else idx + 1 to true
+        } else {
+            -(idx + 1) to false
         }
     }
 
-    fun insert(key: ByteArray, value: ByteArray){
+    fun isLeft(targetPageId: Long, parentNode: InternalNode, keyIdx: Int): Boolean = catchCode(
+        ErrorCode.SLOT_OUT_OF_BOUND,
+        onCaught = {
+            val leftChildId = parentNode.childPageId(keyIdx - 1)
+            targetPageId != leftChildId
+        },
+    ) {
+        val rightChildId = parentNode.childPageId(keyIdx + 1)
+        targetPageId == rightChildId
+    }
+
+    fun insert(key: ByteArray, value: ByteArray) {
         val insertSlotId = search(key).first
         page.insertData(insertSlotId, key, value)
     }
 
-    fun insertAt(slotId: Int, key: ByteArray, data: ByteArray){
+    fun insertAt(slotId: Int, key: ByteArray, data: ByteArray) {
         page.insertData(slotId, key, data)
     }
 
@@ -151,7 +144,6 @@ abstract class Node(
 
     fun promotionKeyIdx() = floor(page.recordCount.toDouble() / 2.0).toInt()
 
-
     /**
      * Order node and return separationKey by the following rule.
      * Separation Key:
@@ -160,15 +152,12 @@ abstract class Node(
      *
      * @return Triple<separationKey, leftNode, rightNode>
      * */
-    internal fun orderNode(
-        targetNode: Node,
-        parentNode: InternalNode,
-        keyIdx: Int
-    ): Triple<Int, Node, Node> = if(isLeft(targetNode.page.pageId, parentNode, keyIdx)) {
-        Triple(keyIdx, this, targetNode)
-    } else {
-        Triple(keyIdx-1, targetNode, this)
-    }
+    internal fun orderNode(targetNode: Node, parentNode: InternalNode, keyIdx: Int): Triple<Int, Node, Node> =
+        if (isLeft(targetNode.page.pageId, parentNode, keyIdx)) {
+            Triple(keyIdx, this, targetNode)
+        } else {
+            Triple(keyIdx - 1, targetNode, this)
+        }
 
     /**
      * Whether it's safe, for latch crabbing, to release the ancestor locks/pins already held once
@@ -184,26 +173,33 @@ abstract class Node(
      *   delete-here-then-insert-elsewhere), so both must be safe.
      * - SELECT: always safe — reads never trigger structural changes.
      * */
-    fun isSafeNode(optMode: BTreeOptMode, key: ByteArray?=null, value: ByteArray?=null) = when(optMode){
+    fun isSafeNode(optMode: BTreeOptMode, key: ByteArray? = null, value: ByteArray? = null) = when (optMode) {
         BTreeOptMode.INSERT -> {
-            if(!(key != null && value != null))
-                throw IndexException(ErrorCode.INVALID_SAFE_CHECK,
+            if (!(key != null && value != null)) {
+                throw IndexException(
+                    ErrorCode.INVALID_SAFE_CHECK,
                     EngineErrorDetail(
-                        reason = "Key, Value must be provided for safe check when optMode is Insert or Update"
-                    )
+                        reason = "Key, Value must be provided for safe check when optMode is Insert or Update",
+                    ),
                 )
+            }
             keyCount < indexConfig.maxKeys && !wouldOverflow(key, value)
         }
+
         BTreeOptMode.DELETE -> hasSurplusKey
+
         BTreeOptMode.UPDATE -> {
-            if(!(key != null && value != null))
-                throw IndexException(ErrorCode.INVALID_SAFE_CHECK,
+            if (!(key != null && value != null)) {
+                throw IndexException(
+                    ErrorCode.INVALID_SAFE_CHECK,
                     EngineErrorDetail(
-                        reason = "Key, Value must be provided for safe check when optMode is Insert or Update"
-                    )
+                        reason = "Key, Value must be provided for safe check when optMode is Insert or Update",
+                    ),
                 )
-            !wouldOverflow(key, value) && hasSurplusKey
             }
+            !wouldOverflow(key, value) && hasSurplusKey
+        }
+
         BTreeOptMode.SELECT -> true
     }
 

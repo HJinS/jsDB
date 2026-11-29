@@ -8,4 +8,5 @@ class StorageEngineException(
     override val code: ErrorCode,
     override val detail: EngineErrorDetail,
     cause: Throwable? = null,
-) : RuntimeException(detail.toMessage(code), cause), CodedException
+) : RuntimeException(detail.toMessage(code), cause),
+    CodedException

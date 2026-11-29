@@ -1,8 +1,7 @@
 package index.btree
 
-import util.LockMode
 import storageEngine.page.PageLock
-
+import util.LockMode
 
 /**
  * Tracks the [PageLock]s acquired while descending a [BTree] (latch crabbing), in acquisition
@@ -13,7 +12,7 @@ import storageEngine.page.PageLock
  * @property lockMode The [LockMode] this descent acquires pages with — fixed for the whole walk
  *   (READ for search/scan, WRITE for insert/delete/update).
  * */
-class LockManager(val lockMode: LockMode): AutoCloseable{
+class LockManager(val lockMode: LockMode) : AutoCloseable {
     private val lockQueue = ArrayDeque<PageLock>()
 
     /** Number of locks currently held. */
@@ -28,7 +27,7 @@ class LockManager(val lockMode: LockMode): AutoCloseable{
     fun at(idx: Int) = lockQueue[idx]
 
     /** Records a newly acquired lock as the new deepest one. */
-    fun push(lock: PageLock){
+    fun push(lock: PageLock) {
         lockQueue.add(lock)
     }
 
@@ -41,19 +40,19 @@ class LockManager(val lockMode: LockMode): AutoCloseable{
      * node's operation can't propagate a split/merge upward, none of the ancestor locks are
      * needed anymore.
      * */
-    fun releaseAncestor(lock: PageLock): PageLock{
-        while(lockQueue.isNotEmpty() && lockQueue.first() !== lock) lockQueue.removeFirst().close()
+    fun releaseAncestor(lock: PageLock): PageLock {
+        while (lockQueue.isNotEmpty() && lockQueue.first() !== lock) lockQueue.removeFirst().close()
         return lockQueue.first()
     }
 
     /** Closes (unlock + unpin) and removes one specific [lock], wherever it sits in the queue. */
-    fun closeAndRemoveLock(lock: PageLock){
+    fun closeAndRemoveLock(lock: PageLock) {
         lock.close()
         lockQueue.remove(lock)
     }
 
     /** Releases every remaining lock, in FIFO order. Safe to call on an already-empty queue. */
-    override fun close(){
-         while(lockQueue.isNotEmpty()) lockQueue.removeFirst().close()
+    override fun close() {
+        while (lockQueue.isNotEmpty()) lockQueue.removeFirst().close()
     }
 }

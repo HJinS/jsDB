@@ -6,17 +6,17 @@ import exception.CatalogException
 import exception.DatabaseException
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
+import schema.ColumnType
+import schema.Row
+import schema.RowColumn
+import schema.RowSchema
+import util.ErrorCode
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.uuid.Uuid
-import schema.ColumnType
-import schema.Row
-import schema.RowColumn
-import schema.RowSchema
-import util.ErrorCode
 
 /**
  * Issue #42: DataBase-wide ReentrantReadWriteLock (DDL = write, DML = read).
@@ -48,7 +48,7 @@ class DataBaseConcurrencyTest :
                     listOf(
                         RowColumn("id", ColumnType.LONG, false, 0),
                         RowColumn("value", ColumnType.INT, true, null),
-                    )
+                    ),
                 )
             val errors = Collections.synchronizedList(mutableListOf<Throwable>())
 
@@ -66,7 +66,7 @@ class DataBaseConcurrencyTest :
                                     )
                                 for (id in 1L..rowsPerThread) {
                                     table.insertRow(
-                                        Row(columns, listOf(id, (id * threadIdx).toInt()))
+                                        Row(columns, listOf(id, (id * threadIdx).toInt())),
                                     )
                                 }
                                 val reloaded = db.loadTable(tableName)
@@ -74,12 +74,12 @@ class DataBaseConcurrencyTest :
                                     val row =
                                         reloaded.selectByKey(listOf(id))
                                             ?: error(
-                                                "thread $threadIdx: missing row $id after reload"
+                                                "thread $threadIdx: missing row $id after reload",
                                             )
                                     val expected = (id * threadIdx).toInt()
                                     if (row["value"] != expected) {
                                         error(
-                                            "thread $threadIdx: row $id expected $expected, got ${row["value"]}"
+                                            "thread $threadIdx: row $id expected $expected, got ${row["value"]}",
                                         )
                                     }
                                 }
@@ -119,7 +119,7 @@ class DataBaseConcurrencyTest :
             val unexpected = Collections.synchronizedList(mutableListOf<Throwable>())
 
             `when`(
-                "$threadCount threads call createTable with the same name at (as close to) the same time"
+                "$threadCount threads call createTable with the same name at (as close to) the same time",
             ) {
                 val threads =
                     (0 until threadCount).map {
@@ -154,7 +154,7 @@ class DataBaseConcurrencyTest :
         }
 
         given(
-            "a table being dropped while another thread repeatedly does a fresh loadTable + select"
+            "a table being dropped while another thread repeatedly does a fresh loadTable + select",
         ) {
             val dbPath = "test-database-concurrency-drop-vs-select-${Uuid.random()}.db"
             val config = SimpleConfig(StorageConfig(dbPath = dbPath, poolSize = 200))
@@ -194,15 +194,15 @@ class DataBaseConcurrencyTest :
                 }
                 reader.start()
                 Thread.sleep(
-                    5
+                    5,
                 ) // give the reader a head start so the drop lands mid-flight, not before it even
-                  // begins
+                // begins
                 db.dropTable(tableName)
                 stop.set(true)
                 reader.join(60_000)
 
                 then(
-                    "the reader never sees anything but a clean success or UndefinedTable/UndefinedObject"
+                    "the reader never sees anything but a clean success or UndefinedTable/UndefinedObject",
                 ) {
                     unexpected shouldBe emptyList()
                 }

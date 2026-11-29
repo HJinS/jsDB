@@ -19,9 +19,8 @@ interface CodedException {
  * `onCaught`'s result instead. Any other exception - including a [CodedException] with a different
  * code - propagates untouched.
  */
-inline fun <T> catchCode(code: ErrorCode, onCaught: (CodedException) -> T, block: () -> T): T =
-    try {
-        block()
-    } catch (e: Throwable) {
-        if (e is CodedException && e.code == code) onCaught(e) else throw e
-    }
+inline fun <T> catchCode(code: ErrorCode, onCaught: (CodedException) -> T, block: () -> T): T = try {
+    block()
+} catch (e: Throwable) {
+    if (e is CodedException && e.code == code) onCaught(e) else throw e
+}

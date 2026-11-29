@@ -68,7 +68,8 @@ class Cursor(
                     val page = SlottedPage(indexConfig, currentPageId, buffer)
                     val node = Node.from(indexConfig, page)
                     val recordCount = page.recordCount
-                    val currentSlotIdx = currentPosition.idx ?: if (direction == ScanDirection.FORWARD) 0 else recordCount - 1
+                    val currentSlotIdx =
+                        currentPosition.idx ?: if (direction == ScanDirection.FORWARD) 0 else recordCount - 1
                     val outOfBound = currentSlotIdx !in 0..<recordCount
                     val isEdgeData =
                         (currentSlotIdx == 0 && direction == ScanDirection.BACKWARD) ||

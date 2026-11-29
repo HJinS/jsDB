@@ -20,7 +20,7 @@ data class NodeSplitData(
     val splitKeys: MutableList<ByteArray>,
     val splitValues: MutableList<ByteArray>,
     val promotionKey: ByteArray,
-    val leftMostChildPageId: Long
+    val leftMostChildPageId: Long,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -30,9 +30,15 @@ data class NodeSplitData(
 
         if (leftMostChildPageId != other.leftMostChildPageId) return false
         if (splitKeys.size != other.splitKeys.size ||
-            splitKeys.zip(other.splitKeys).any { (a, b) -> !a.contentEquals(b) }) return false
+            splitKeys.zip(other.splitKeys).any { (a, b) -> !a.contentEquals(b) }
+        ) {
+            return false
+        }
         if (splitValues.size != other.splitValues.size ||
-            splitValues.zip(other.splitValues).any { (a, b) -> !a.contentEquals(b) }) return false
+            splitValues.zip(other.splitValues).any { (a, b) -> !a.contentEquals(b) }
+        ) {
+            return false
+        }
         if (!promotionKey.contentEquals(other.promotionKey)) return false
         return true
     }
@@ -45,10 +51,8 @@ data class NodeSplitData(
         return result
     }
 
-    override fun toString(): String {
-        return "NodeSplitData(splitKeys=${splitKeys.map { it.contentToString() }}, " +
-            "splitValues=${splitValues.map { it.contentToString() }}, " +
-            "promotionKey=${promotionKey.contentToString()}, " +
-            "leftMostChildPageId=$leftMostChildPageId)"
-    }
+    override fun toString(): String = "NodeSplitData(splitKeys=${splitKeys.map { it.contentToString() }}, " +
+        "splitValues=${splitValues.map { it.contentToString() }}, " +
+        "promotionKey=${promotionKey.contentToString()}, " +
+        "leftMostChildPageId=$leftMostChildPageId)"
 }

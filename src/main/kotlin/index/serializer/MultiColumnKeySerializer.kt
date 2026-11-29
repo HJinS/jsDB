@@ -45,7 +45,6 @@ class MultiColumnKeySerializer(schema: IndexKeySchema) : BaseKeySerializer<List<
         return resultArray
     }
 
-
     /**
      * Serialize [key] as an exclusive upper bound for every full key sharing [key] as a prefix.
      *
@@ -112,5 +111,4 @@ class MultiColumnKeySerializer(schema: IndexKeySchema) : BaseKeySerializer<List<
         viewBuilder.append(" ")
         return viewBuilder.toString()
     }
-
 }

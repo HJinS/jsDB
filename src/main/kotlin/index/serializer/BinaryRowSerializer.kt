@@ -76,13 +76,13 @@ import kotlin.uuid.Uuid
  * `name`'s bit is now clear, so its bytes follow `id`'s: a varint length (`0x02`) then the 2 raw
  * UTF-8 bytes — 12 bytes total.
  * */
-class BinaryRowSerializer(private val rowSchema: RowSchema): ValueSerializer<List<Any?>>{
+class BinaryRowSerializer(private val rowSchema: RowSchema) : ValueSerializer<List<Any?>> {
     override fun serialize(value: List<Any?>): ByteArray {
         require(value.size == rowSchema.rowColumns.size) { "Invalid length values" }
         val tempArray = ArrayList<ByteArray>(rowSchema.rowColumns.size)
         var totalSize = 0
         val totalMaskCount = ceil(rowSchema.rowColumns.size / 8.0).toInt()
-        val nullFlag = ByteArray(totalMaskCount){ 0x00 }
+        val nullFlag = ByteArray(totalMaskCount) { 0x00 }
         for (idx in rowSchema.rowColumns.indices) {
             val valueItem = value[idx]
             val schema = rowSchema.rowColumns[idx]
@@ -95,27 +95,39 @@ class BinaryRowSerializer(private val rowSchema: RowSchema): ValueSerializer<Lis
             }
             val serialized = when (schema.type) {
                 ColumnType.BOOLEAN -> byteArrayOf(if (valueItem as Boolean) 1 else 0)
+
                 ColumnType.BYTE -> byteArrayOf(valueItem as Byte)
+
                 ColumnType.SHORT -> ByteBuffer.allocate(Short.SIZE_BYTES)
                     .order(ByteOrder.BIG_ENDIAN).putShort(valueItem as Short).array()
+
                 ColumnType.INT -> ByteBuffer.allocate(Int.SIZE_BYTES)
                     .order(ByteOrder.BIG_ENDIAN).putInt(valueItem as Int).array()
+
                 ColumnType.LONG -> ByteBuffer.allocate(Long.SIZE_BYTES)
                     .order(ByteOrder.BIG_ENDIAN).putLong(valueItem as Long).array()
+
                 ColumnType.FLOAT -> ByteBuffer.allocate(Float.SIZE_BYTES)
                     .order(ByteOrder.BIG_ENDIAN).putFloat(valueItem as Float).array()
+
                 ColumnType.DOUBLE -> ByteBuffer.allocate(Double.SIZE_BYTES)
                     .order(ByteOrder.BIG_ENDIAN).putDouble(valueItem as Double).array()
+
                 ColumnType.STRING -> (valueItem as String).encodeBinary()
+
                 ColumnType.BYTES -> (valueItem as ByteArray).encodeBinary()
+
                 ColumnType.LOCAL_DATE -> ByteBuffer.allocate(Long.SIZE_BYTES)
                     .order(ByteOrder.BIG_ENDIAN).putLong((valueItem as LocalDate).toEpochDay()).array()
+
                 ColumnType.LOCAL_DATE_TIME -> ByteBuffer.allocate(Long.SIZE_BYTES)
                     .order(ByteOrder.BIG_ENDIAN)
                     .putLong((valueItem as LocalDateTime).toEpochSecond(ZoneOffset.UTC))
                     .array()
+
                 ColumnType.INSTANT -> ByteBuffer.allocate(Long.SIZE_BYTES)
                     .order(ByteOrder.BIG_ENDIAN).putLong((valueItem as Instant).epochSecond).array()
+
                 ColumnType.UUID -> (valueItem as Uuid).toByteArray()
             }
             tempArray.add(serialized)
@@ -144,7 +156,7 @@ class BinaryRowSerializer(private val rowSchema: RowSchema): ValueSerializer<Lis
             val column = rowSchema.rowColumns[idx]
             val bytePosition = nullFlag[idx / 8]
             val bitPosition = (1 shl (7 - (idx % 8)))
-            if((bytePosition.toInt() and bitPosition) != 0) {
+            if ((bytePosition.toInt() and bitPosition) != 0) {
                 result.add(null)
                 continue
             }
@@ -159,48 +171,63 @@ class BinaryRowSerializer(private val rowSchema: RowSchema): ValueSerializer<Lis
      * Decodes one non-null column of [type] starting at [offset].
      * @return The value, and bytes consumed.
      * */
-    private fun readValue(bytes: ByteArray, offset: Int, type: ColumnType): Pair<Any, Int> {
-        return when (type) {
-            ColumnType.BOOLEAN -> (bytes[offset].toInt() == 1) to 1
-            ColumnType.BYTE -> bytes[offset] to 1
-            ColumnType.SHORT -> ByteBuffer
+    private fun readValue(bytes: ByteArray, offset: Int, type: ColumnType): Pair<Any, Int> = when (type) {
+        ColumnType.BOOLEAN -> (bytes[offset].toInt() == 1) to 1
+
+        ColumnType.BYTE -> bytes[offset] to 1
+
+        ColumnType.SHORT ->
+            ByteBuffer
                 .wrap(bytes, offset, Short.SIZE_BYTES)
                 .order(ByteOrder.BIG_ENDIAN)
                 .short to Short.SIZE_BYTES
-            ColumnType.INT -> ByteBuffer
+
+        ColumnType.INT ->
+            ByteBuffer
                 .wrap(bytes, offset, Int.SIZE_BYTES)
                 .order(ByteOrder.BIG_ENDIAN)
                 .int to Int.SIZE_BYTES
-            ColumnType.LONG -> ByteBuffer
+
+        ColumnType.LONG ->
+            ByteBuffer
                 .wrap(bytes, offset, Long.SIZE_BYTES)
                 .order(ByteOrder.BIG_ENDIAN)
                 .long to Long.SIZE_BYTES
-            ColumnType.FLOAT -> ByteBuffer
+
+        ColumnType.FLOAT ->
+            ByteBuffer
                 .wrap(bytes, offset, Float.SIZE_BYTES)
                 .order(ByteOrder.BIG_ENDIAN)
                 .float to Float.SIZE_BYTES
-            ColumnType.DOUBLE -> ByteBuffer
+
+        ColumnType.DOUBLE ->
+            ByteBuffer
                 .wrap(bytes, offset, Double.SIZE_BYTES)
                 .order(ByteOrder.BIG_ENDIAN)
                 .double to Double.SIZE_BYTES
-            ColumnType.STRING -> bytes.decodeBinaryString(offset)
-            ColumnType.BYTES -> bytes.decodeBinaryByteArray(offset)
-            ColumnType.LOCAL_DATE -> {
-                val epochDay = ByteBuffer.wrap(bytes, offset, Long.SIZE_BYTES).order(ByteOrder.BIG_ENDIAN).long
-                LocalDate.ofEpochDay(epochDay) to Long.SIZE_BYTES
-            }
-            ColumnType.LOCAL_DATE_TIME -> {
-                val epochSecond = ByteBuffer.wrap(bytes, offset, Long.SIZE_BYTES).order(ByteOrder.BIG_ENDIAN).long
-                LocalDateTime.ofEpochSecond(epochSecond, 0, ZoneOffset.UTC) to Long.SIZE_BYTES
-            }
-            ColumnType.INSTANT -> {
-                val epochSecond = ByteBuffer.wrap(bytes, offset, Long.SIZE_BYTES).order(ByteOrder.BIG_ENDIAN).long
-                Instant.ofEpochSecond(epochSecond) to Long.SIZE_BYTES
-            }
-            ColumnType.UUID -> {
-                val buffer = ByteBuffer.wrap(bytes, offset, 16).order(ByteOrder.BIG_ENDIAN)
-                Uuid.fromLongs(buffer.long, buffer.long) to 16
-            }
+
+        ColumnType.STRING -> bytes.decodeBinaryString(offset)
+
+        ColumnType.BYTES -> bytes.decodeBinaryByteArray(offset)
+
+        ColumnType.LOCAL_DATE -> {
+            val epochDay = ByteBuffer.wrap(bytes, offset, Long.SIZE_BYTES).order(ByteOrder.BIG_ENDIAN).long
+            LocalDate.ofEpochDay(epochDay) to Long.SIZE_BYTES
+        }
+
+        ColumnType.LOCAL_DATE_TIME -> {
+            val epochSecond = ByteBuffer.wrap(bytes, offset, Long.SIZE_BYTES).order(ByteOrder.BIG_ENDIAN).long
+            LocalDateTime.ofEpochSecond(epochSecond, 0, ZoneOffset.UTC) to Long.SIZE_BYTES
+        }
+
+        ColumnType.INSTANT -> {
+            val epochSecond = ByteBuffer.wrap(bytes, offset, Long.SIZE_BYTES).order(ByteOrder.BIG_ENDIAN).long
+            Instant.ofEpochSecond(epochSecond) to Long.SIZE_BYTES
+        }
+
+        ColumnType.UUID -> {
+            val buffer = ByteBuffer.wrap(bytes, offset, 16).order(ByteOrder.BIG_ENDIAN)
+            Uuid.fromLongs(buffer.long, buffer.long) to 16
         }
     }
 }

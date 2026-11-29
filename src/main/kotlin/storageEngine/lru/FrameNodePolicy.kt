@@ -2,7 +2,6 @@ package storageEngine.lru
 
 import config.MidpointLruConfig
 
-
 /**
  * [ReplacementPolicy] adapter. The algorithm internals — old/young decisions, promotion, plain-LRU
  * conversion — are all delegated to [GenerationalList]; this class is only responsible for two
@@ -20,17 +19,15 @@ import config.MidpointLruConfig
  *   straight through to [GenerationalList], plus `lruOldBlocksTimeMs`, used to build
  *   [PromotionRule].
  * */
-class FrameNodePolicy(
-    midpointLruConfig: MidpointLruConfig
-): ReplacementPolicy {
+class FrameNodePolicy(midpointLruConfig: MidpointLruConfig) : ReplacementPolicy {
     private val map = HashMap<Int, LRUNode>()
-    private val generationalList:  GenerationalList = GenerationalList(
+    private val generationalList: GenerationalList = GenerationalList(
         midpointLruConfig.youngRatio,
         midpointLruConfig.capacity,
         midpointLruConfig.lruOldMinLength,
         PromotionRule(
-            midpointLruConfig.lruOldBlocksTimeMs
-        )
+            midpointLruConfig.lruOldBlocksTimeMs,
+        ),
     )
 
     /** @return The frameId of the evicted frame. */
@@ -49,7 +46,7 @@ class FrameNodePolicy(
      * */
     override fun add(frameId: Int) {
         val node = map[frameId]!!
-        if(!node.isPinned) generationalList.touch(node)
+        if (!node.isPinned) generationalList.touch(node)
     }
 
     /**
@@ -62,9 +59,9 @@ class FrameNodePolicy(
      * */
     override fun unpin(frameId: Int) {
         val node = map[frameId]!!
-        if(node.isPinned){
+        if (node.isPinned) {
             node.isPinned = false
-            if(node.isOld) generationalList.addOld(node) else generationalList.addYoung(node)
+            if (node.isOld) generationalList.addOld(node) else generationalList.addYoung(node)
         }
     }
 
@@ -79,12 +76,12 @@ class FrameNodePolicy(
      * */
     override fun pin(frameId: Int) {
         val node = map[frameId]
-        if(node == null){
+        if (node == null) {
             map[frameId] = LRUNode(frameId).apply {
                 isPinned = true
                 isOld = true
             }
-        } else if(!node.isPinned){
+        } else if (!node.isPinned) {
             generationalList.remove(node)
             node.resetLink()
             node.isPinned = true

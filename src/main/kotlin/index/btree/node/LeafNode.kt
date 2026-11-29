@@ -4,11 +4,7 @@ import config.IndexConfig
 import index.data.NodeSplitData
 import storageEngine.page.SlottedPage
 
-
-class LeafNode(
-    indexConfig: IndexConfig,
-    page: SlottedPage,
-) : Node(indexConfig, page) {
+class LeafNode(indexConfig: IndexConfig, page: SlottedPage) : Node(indexConfig, page) {
 
     val next: Long
         get() = page.rightSiblingPageId
@@ -35,7 +31,10 @@ class LeafNode(
         val (splitKeys, splitValues) = splitData(promotionKeyIdx)
         val promotionKey = splitKeys.first()
         return NodeSplitData(
-            splitKeys, splitValues, promotionKey, -1
+            splitKeys,
+            splitValues,
+            promotionKey,
+            -1,
         )
     }
 

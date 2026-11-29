@@ -1,11 +1,7 @@
 package index.btree.inMemory.node
 
-
-class InternalNode(
-    keys: MutableList<ByteArray>,
-    maxKeys: Int,
-    private val children: MutableList<Node>
-): Node(false, keys, maxKeys) {
+class InternalNode(keys: MutableList<ByteArray>, maxKeys: Int, private val children: MutableList<Node>) :
+    Node(false, keys, maxKeys) {
 
     val childCount: Int
         get() = children.size
@@ -13,7 +9,7 @@ class InternalNode(
     fun moveToChild(index: Int): Node = children[index]
 
     fun insert(idx: Int, key: ByteArray, childNode: Node) {
-        children.add(idx+1, childNode)
+        children.add(idx + 1, childNode)
         keys.add(idx, key)
     }
 
@@ -51,10 +47,10 @@ class InternalNode(
      * @param promotionKeyIdx Standard for splitting values
      * @return split key array
      * */
-    private fun splitKey(promotionKeyIdx: Int): MutableList<ByteArray>{
+    private fun splitKey(promotionKeyIdx: Int): MutableList<ByteArray> {
         val keySize = keys.size
-        val splitKeys =  keys.takeLast(keySize - promotionKeyIdx - 1).toMutableList()
-        keys.subList(promotionKeyIdx+1, keySize).clear()
+        val splitKeys = keys.takeLast(keySize - promotionKeyIdx - 1).toMutableList()
+        keys.subList(promotionKeyIdx + 1, keySize).clear()
         return splitKeys
     }
 
@@ -64,10 +60,10 @@ class InternalNode(
      * [0, [promotionKeyIdx]], [[promotionKeyIdx]+1, len-1]
      * @return split children.
      * */
-    private fun splitChildPointer(promotionKeyIdx: Int): MutableList<Node>{
+    private fun splitChildPointer(promotionKeyIdx: Int): MutableList<Node> {
         val childrenSize = children.size
         val splitChildPointer = children.takeLast(childrenSize - promotionKeyIdx - 1).toMutableList()
-        children.subList(promotionKeyIdx+1, childrenSize).clear()
+        children.subList(promotionKeyIdx + 1, childrenSize).clear()
         return splitChildPointer
     }
 
@@ -91,11 +87,11 @@ class InternalNode(
      * @param parentNode Parent node to update new separation key.
      * @param keyIdx Separation key.
      * */
-    override fun redistribute(targetNode: Node, parentNode: InternalNode, keyIdx: Int){
+    override fun redistribute(targetNode: Node, parentNode: InternalNode, keyIdx: Int) {
         val node: InternalNode = targetNode as InternalNode
 
         // Borrow from right sibling
-        if(isLeft(targetNode, parentNode, keyIdx)){
+        if (isLeft(targetNode, parentNode, keyIdx)) {
             // Delete separation key from parent node.
             val removedParentKey = parentNode.keys.removeAt(keyIdx)
             // Add the separation key as the biggest key to me.
@@ -110,17 +106,17 @@ class InternalNode(
             val siblingChild = node.removeFirstChild()
             // Insert the pointer to me as the biggest one.
             children.addLast(siblingChild)
-        } else{
+        } else {
             // Delete separation key from parent node.
             // In this case, the separation key should be keyIdx - 1
-            val removedParentKey = parentNode.keys.removeAt(keyIdx-1)
+            val removedParentKey = parentNode.keys.removeAt(keyIdx - 1)
             // Add the separation key as the smallest key to me.
             keys.addFirst(removedParentKey)
 
             // Delete the biggest key from left sibling.
             val siblingKey = node.keys.removeLast()
             // Insert the biggest key to parent node as new separation key.
-            parentNode.keys.add(keyIdx-1, siblingKey)
+            parentNode.keys.add(keyIdx - 1, siblingKey)
 
             // Delete the biggest child pointer from the left sibling.
             val siblingChild = node.removeLastChild()
@@ -137,8 +133,7 @@ class InternalNode(
     override fun merge(targetNode: Node, parentNode: InternalNode, keyIdx: Int) {
         val leftNode: InternalNode
         val rightNode: InternalNode
-        orderNode(targetNode, parentNode, keyIdx).let {
-            (separationKey, lNode, rNode) ->
+        orderNode(targetNode, parentNode, keyIdx).let { (separationKey, lNode, rNode) ->
             leftNode = lNode as InternalNode
             rightNode = rNode as InternalNode
             val extractedKey = rightNode.keys
@@ -146,7 +141,7 @@ class InternalNode(
             leftNode.keys.addAll(extractedKey)
             leftNode.children.addAll(rightNode.children)
             parentNode.keys.removeAt(separationKey)
-            parentNode.children.removeAt(separationKey+1)
+            parentNode.children.removeAt(separationKey + 1)
         }
     }
 }

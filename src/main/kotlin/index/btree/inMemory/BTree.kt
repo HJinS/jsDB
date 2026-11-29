@@ -1,18 +1,17 @@
 package index.btree.inMemory
 
+import exception.IndexException
 import index.btree.inMemory.node.InternalNode
 import index.btree.inMemory.node.LeafNode
 import index.btree.inMemory.node.Node
 import index.comparator.KeyComparator
-import exception.IndexException
-import util.EngineErrorDetail
 import index.serializer.KeySerializer
 import index.serializer.ValueSerializer
+import util.EngineErrorDetail
+import util.ErrorCode
 import java.util.EmptyStackException
 import java.util.Stack
 import kotlin.collections.plusAssign
-import util.ErrorCode
-
 
 /**
  * B+tree implementation.
@@ -27,17 +26,17 @@ import util.ErrorCode
  * @property maxKeys MaxKeys in one node except root.
  * @constructor Create empty B tree.
  */
-class BTree<K, V> (
+class BTree<K, V>(
     val name: String,
     val targetTable: String,
     private val keySerializer: KeySerializer<K>,
     private val valueSerializer: ValueSerializer<V>,
     private val keyComparator: KeyComparator,
-    private val maxKeys: Int = MAX_KEYS
-){
+    private val maxKeys: Int = MAX_KEYS,
+) {
     private var root: Node? = null
-    private val comparator = Comparator<ByteArray> {
-        a, b -> keyComparator.compare(a, b)
+    private val comparator = Comparator<ByteArray> { a, b ->
+        keyComparator.compare(a, b)
     }
     private val traceNode: Stack<Pair<Node, Int>> = Stack()
 
@@ -61,8 +60,8 @@ class BTree<K, V> (
         if (root != null) {
             val (leafNode, idx, _) = searchLeafNode(serializedKey)
             leafNode.insert(idx, serializedKey, serializedValue)
-            if(leafNode.isOverflow){
-                try{
+            if (leafNode.isOverflow) {
+                try {
                     split()
                 } catch (e: Exception) {
                     throw e
@@ -74,7 +73,6 @@ class BTree<K, V> (
             root = LeafNode(mutableListOf(serializedKey), maxKeys, mutableListOf(serializedValue))
         }
     }
-
 
     /**
      * Delete certain key.
@@ -88,12 +86,12 @@ class BTree<K, V> (
      * @see handleUnderflow
      * @see Node.isUnderflow
      * */
-    fun delete(key: K){
+    fun delete(key: K) {
         val serializedKey = keySerializer.serialize(key)
         val (leafNode, keyIdx, isExist) = searchLeafNode(serializedKey)
-        if(isExist){
+        if (isExist) {
             leafNode.delete(keyIdx)
-            if(leafNode.isUnderflow){
+            if (leafNode.isUnderflow) {
                 handleUnderflow()
             }
         }
@@ -117,33 +115,44 @@ class BTree<K, V> (
      *
      * Should rebalance continuously to the root node.
      * */
-    private fun handleUnderflow(){
+    private fun handleUnderflow() {
         var currentTrace = traceNode.pop()
         var currentNode: Node = currentTrace.first
         var keyIdx: Int = currentTrace.second
         var isRoot: Boolean = traceNode.isEmpty()
 
-        while(!isRoot && currentNode.isUnderflow) {
+        while (!isRoot && currentNode.isUnderflow) {
             val nextTrace = traceNode.peek()
             val parentNode: InternalNode = nextTrace.first as InternalNode
-            val prevSibling = try { parentNode.moveToChild(keyIdx - 1) } catch (_: IndexOutOfBoundsException) { null }
-            val nextSibling = try { parentNode.moveToChild(keyIdx + 1) } catch (_: IndexOutOfBoundsException) { null }
+            val prevSibling = try {
+                parentNode.moveToChild(keyIdx - 1)
+            } catch (_: IndexOutOfBoundsException) {
+                null
+            }
+            val nextSibling = try {
+                parentNode.moveToChild(keyIdx + 1)
+            } catch (_: IndexOutOfBoundsException) {
+                null
+            }
 
             when {
                 prevSibling != null && prevSibling.hasSurplusKey -> {
                     currentNode.redistribute(prevSibling, parentNode, keyIdx)
                     break
                 }
+
                 nextSibling != null && nextSibling.hasSurplusKey -> {
                     currentNode.redistribute(nextSibling, parentNode, keyIdx)
                     break
                 }
+
                 prevSibling != null -> currentNode.merge(prevSibling, parentNode, keyIdx)
+
                 nextSibling != null -> currentNode.merge(nextSibling, parentNode, keyIdx)
                 /*
-                * merge 후에 right node 삭제 처리
-                * leaf node의 경우 sibling 재연결 처리 필요
-                * */
+                 * merge 후에 right node 삭제 처리
+                 * leaf node의 경우 sibling 재연결 처리 필요
+                 * */
             }
 
             currentTrace = traceNode.pop()
@@ -152,13 +161,12 @@ class BTree<K, V> (
             keyIdx = currentTrace.second
         }
 
-        if(isRoot && currentNode.keys.isEmpty()){
+        if (isRoot && currentNode.keys.isEmpty()) {
             val currentNodeInternal = currentNode as InternalNode
             val nextChildNode = currentNodeInternal.moveToChild(0)
-            root = if(nextChildNode.isLeaf) nextChildNode as LeafNode else nextChildNode as InternalNode
+            root = if (nextChildNode.isLeaf) nextChildNode as LeafNode else nextChildNode as InternalNode
         }
     }
-
 
     /**
      * Split the node so that the B+tree remains balanced.
@@ -171,27 +179,29 @@ class BTree<K, V> (
      * @see LeafNode.split
      * @see InternalNode.split
      * */
-    private fun split(){
-        while(traceNode.isNotEmpty()){
+    private fun split() {
+        while (traceNode.isNotEmpty()) {
             val (currentNode, currentNodeIdx) = try {
                 traceNode.pop()
             } catch (e: EmptyStackException) {
-                throw IndexException(ErrorCode.INVALID_TRACE_STACK,
+                throw IndexException(
+                    ErrorCode.INVALID_TRACE_STACK,
                     EngineErrorDetail(
-                        reason = "Unexpected node trace data invalid. IndexName: InMemoryBTree TargetTableName: Memory"
+                        reason = "Unexpected node trace data invalid. IndexName: InMemoryBTree TargetTableName: Memory",
                     ),
-                    e
+                    e,
                 )
             }
-            if(currentNode.isOverflow){
+            if (currentNode.isOverflow) {
                 val promotionKey = currentNode.promotionKey()
-                val newNode = when(currentNode){
+                val newNode = when (currentNode) {
                     is LeafNode -> {
                         val (splitKeys, splitValues) = currentNode.split()
                         val newNodeTemp = LeafNode(splitKeys, maxKeys, splitValues)
                         currentNode.linkNewSiblingNode(newNodeTemp)
                         newNodeTemp
                     }
+
                     is InternalNode -> {
                         val (splitKeys, splitChildren) = currentNode.split()
                         InternalNode(splitKeys, maxKeys, splitChildren)
@@ -199,7 +209,7 @@ class BTree<K, V> (
                 }
                 var parentNode: InternalNode
 
-                if(traceNode.isEmpty()){
+                if (traceNode.isEmpty()) {
                     parentNode =
                         InternalNode(keys = mutableListOf(promotionKey), maxKeys, mutableListOf(currentNode, newNode))
                     root = parentNode
@@ -243,13 +253,13 @@ class BTree<K, V> (
     private fun searchLeafNode(key: ByteArray): Triple<LeafNode, Int, Boolean> {
         var node: Node = root ?: throw IllegalStateException("No root node")
         traceNode.push(node to -1)
-        if(node.isLeaf){
+        if (node.isLeaf) {
             val (searchIdx, isExist) = node.search(key, comparator)
             return Triple(node as LeafNode, searchIdx, isExist)
         }
         var searchIdx: Int
         var isExist: Boolean
-        while(!node.isLeaf){
+        while (!node.isLeaf) {
             val result = node.search(key, comparator)
             searchIdx = result.first
             node = node as InternalNode
@@ -262,10 +272,10 @@ class BTree<K, V> (
         return Triple(node as LeafNode, searchIdx, isExist)
     }
 
-    fun search(key: K): V?{
+    fun search(key: K): V? {
         val serializedKey = keySerializer.serialize(key)
         val (leafNode, keyIdx, isExist) = searchLeafNode(serializedKey)
-        return if(isExist) valueSerializer.deserialize(leafNode.values[keyIdx]).first else null
+        return if (isExist) valueSerializer.deserialize(leafNode.values[keyIdx]).first else null
     }
 
     /**
@@ -274,18 +284,19 @@ class BTree<K, V> (
      * @return Key, Value of the leaf node.
      * @see findLeftMostLeaf
      * */
-    fun traverse(): List<Pair<K, V>>{
+    fun traverse(): List<Pair<K, V>> {
         val result = mutableListOf<Pair<K, V>>()
         var currentNode: Node? = findLeftMostLeaf()
-            ?: throw IndexException(ErrorCode.LEAF_NODE_NOT_FOUND,
+            ?: throw IndexException(
+                ErrorCode.LEAF_NODE_NOT_FOUND,
                 EngineErrorDetail(
-                    reason = "Could not find leaf node for key: null"
-                )
+                    reason = "Could not find leaf node for key: null",
+                ),
             )
-        while(currentNode != null){
+        while (currentNode != null) {
             currentNode = currentNode as LeafNode
             val keys = currentNode.keyView
-            for(i in keys.indices){
+            for (i in keys.indices) {
                 val key: K = keySerializer.deserialize(keys[i])
                 val value: V = valueSerializer.deserialize(currentNode.values[i]).first
                 result += key to value
@@ -300,13 +311,14 @@ class BTree<K, V> (
      *
      * @return The left most child of B+tree.
      * */
-    private fun findLeftMostLeaf(): LeafNode?{
+    private fun findLeftMostLeaf(): LeafNode? {
         var currentNode = root ?: return null
-        while(true){
-            when(currentNode){
+        while (true) {
+            when (currentNode) {
                 is InternalNode -> {
                     currentNode = currentNode.moveToChild(0)
                 }
+
                 is LeafNode -> return currentNode
             }
         }
@@ -315,30 +327,24 @@ class BTree<K, V> (
     /**
      * Print the tree with logger. Only for test.
      * */
-    fun printTree(){
-
-        data class QueueItem(
-            val node: Node,
-            val level: Int,
-            val isLeaf: Boolean,
-            val idx: Int
-        )
+    fun printTree() {
+        data class QueueItem(val node: Node, val level: Int, val isLeaf: Boolean, val idx: Int)
 
         val start = root ?: return
         val queue = ArrayDeque<QueueItem>()
         queue.addLast(QueueItem(start, 0, start is LeafNode, 0))
         var prevLevel = 0
         val viewBuilder = StringBuilder()
-        while(queue.isNotEmpty()){
+        while (queue.isNotEmpty()) {
             val item = queue.removeFirst()
             var (node, level, isLeaf, idx) = item
-            if(prevLevel != level){
+            if (prevLevel != level) {
                 viewBuilder.append("\n")
             }
             printNode(viewBuilder, node, idx)
-            if(!isLeaf){
+            if (!isLeaf) {
                 node = node as InternalNode
-                for(i in 0..<node.childCount){
+                for (i in 0..<node.childCount) {
                     val childNode = node.moveToChild(i)
                     queue.addLast(QueueItem(childNode, level + 1, childNode is LeafNode, i))
                 }
@@ -350,11 +356,11 @@ class BTree<K, V> (
     /**
      * Print a single node.
      * */
-    private fun printNode(viewBuilder: StringBuilder, node: Node, idx: Int){
+    private fun printNode(viewBuilder: StringBuilder, node: Node, idx: Int) {
         val keys = node.keyView
         viewBuilder.append("   [${node.hashCode()}][$idx] ")
 
-        for(i in keys.indices){
+        for (i in keys.indices) {
             val key: K = keySerializer.deserialize(keys[i])
             viewBuilder.append(keySerializer.format(key))
             viewBuilder.append(" ")

@@ -1,13 +1,13 @@
 package storageEngine
 
-import config.StorageConfig
 import config.IndexConfig
+import config.StorageConfig
 import exception.StorageEngineException
 import util.EngineErrorDetail
+import util.ErrorCode
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import util.ErrorCode
 
 /**
  * Raw fixed-size-page file I/O — the bottom of the storage stack, wrapped by
@@ -25,20 +25,23 @@ class DiskManager(storageConfig: StorageConfig, indexConfig: IndexConfig) {
      * @param pageId ID being read from disk.
      * @param pageData ByteBuffer to save the page data. It should be the same size as [pageSize].
      */
-    fun readPage(pageId: Long, pageData: ByteBuffer){
-        require(pageData.capacity() == pageSize){
+    fun readPage(pageId: Long, pageData: ByteBuffer) {
+        require(pageData.capacity() == pageSize) {
             "Page data must be exactly $pageSize bytes, but got ${pageData.capacity()}"
         }
         pageData.clear()
         val offset = pageId * pageSize
-        while(pageData.hasRemaining()){
+        while (pageData.hasRemaining()) {
             val result = fileChannel.read(pageData, offset + pageData.position())
-            if(result == -1) throw StorageEngineException(ErrorCode.INVALID_READ_OFFSET,
-                EngineErrorDetail(
-                    pageId = pageId,
-                    reason = "PageId not exist"
+            if (result == -1) {
+                throw StorageEngineException(
+                    ErrorCode.INVALID_READ_OFFSET,
+                    EngineErrorDetail(
+                        pageId = pageId,
+                        reason = "PageId not exist",
+                    ),
                 )
-            )
+            }
         }
         pageData.rewind()
     }
@@ -48,30 +51,31 @@ class DiskManager(storageConfig: StorageConfig, indexConfig: IndexConfig) {
      * @param pageId Page id to write to.
      * @param pageData Data to write. It should be the same size as [pageSize].
      */
-    fun writePage(pageId: Long, pageData: ByteBuffer){
-        require(pageData.capacity() == pageSize){
+    fun writePage(pageId: Long, pageData: ByteBuffer) {
+        require(pageData.capacity() == pageSize) {
             "Page data must be exactly $pageSize bytes, but got ${pageData.capacity()}"
         }
         pageData.rewind()
         val offset = pageId * pageSize
-        while(pageData.hasRemaining()){
+        while (pageData.hasRemaining()) {
             fileChannel.write(pageData, offset + pageData.position())
         }
-
     }
 
     /**
      * Return current last page ID
      * @return current last page id
      */
-    fun getNumPages(): Long{
+    fun getNumPages(): Long {
         val size = fileChannel.size()
-        if(size % pageSize != 0L)
-            throw StorageEngineException(ErrorCode.FILE_CORRUPTED,
+        if (size % pageSize != 0L) {
+            throw StorageEngineException(
+                ErrorCode.FILE_CORRUPTED,
                 EngineErrorDetail(
-                    reason = "File size $size is not a multiple of pageSize $pageSize."
-                )
+                    reason = "File size $size is not a multiple of pageSize $pageSize.",
+                ),
             )
+        }
         return fileChannel.size() / pageSize
     }
 
@@ -81,7 +85,7 @@ class DiskManager(storageConfig: StorageConfig, indexConfig: IndexConfig) {
      * the channel. Only covers a normal shutdown; no WAL, so it says nothing about crash safety
      * (see issue #47).
      * */
-    fun close(){
+    fun close() {
         fileChannel.force(true)
         fileChannel.close()
     }

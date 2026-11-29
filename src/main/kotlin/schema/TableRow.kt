@@ -1,7 +1,3 @@
 package schema
 
-data class TableRow(
-    val tableId: Long,
-    val tableName: String,
-    val primaryIndexName: String?
-)
+data class TableRow(val tableId: Long, val tableName: String, val primaryIndexName: String?)

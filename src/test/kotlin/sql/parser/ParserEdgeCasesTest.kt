@@ -5,7 +5,6 @@ import helper.shouldThrowCode
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
-import java.math.BigDecimal
 import sql.ast.AddColumn
 import sql.ast.AllColumns
 import sql.ast.Assignment
@@ -37,6 +36,7 @@ import sql.ast.UnaryOp
 import sql.ast.Update
 import sql.lexer.Lexer
 import util.ErrorCode
+import java.math.BigDecimal
 
 class ParserEdgeCasesTest :
     BehaviorSpec({
@@ -77,9 +77,9 @@ class ParserEdgeCasesTest :
             `when`("concatenation meets LIKE, and LIKE's pattern is an expression") {
                 then("concatenation binds tighter on both sides") {
                     where("a || b LIKE 'x%'") shouldBe
-                            Like(bin(BinaryOp.CONCAT, col("a"), col("b")), Literal("x%"), negated = false)
+                        Like(bin(BinaryOp.CONCAT, col("a"), col("b")), Literal("x%"), negated = false)
                     where("a LIKE b || '%'") shouldBe
-                            Like(col("a"), bin(BinaryOp.CONCAT, col("b"), Literal("%")), negated = false)
+                        Like(col("a"), bin(BinaryOp.CONCAT, col("b"), Literal("%")), negated = false)
                 }
             }
 
@@ -94,30 +94,34 @@ class ParserEdgeCasesTest :
             `when`("both sides of a comparison are expressions") {
                 then("arithmetic binds tighter than the comparison") {
                     where("a + 1 = b * 2") shouldBe
-                            bin(
-                                BinaryOp.EQ,
-                                bin(BinaryOp.ADD, col("a"), num(1)),
-                                bin(BinaryOp.MUL, col("b"), num(2)),
-                            )
+                        bin(
+                            BinaryOp.EQ,
+                            bin(BinaryOp.ADD, col("a"), num(1)),
+                            bin(BinaryOp.MUL, col("b"), num(2)),
+                        )
                     where("a < b AND b < c") shouldBe
-                            bin(BinaryOp.AND, bin(BinaryOp.LT, col("a"), col("b")), bin(BinaryOp.LT, col("b"), col("c")))
+                        bin(
+                            BinaryOp.AND,
+                            bin(BinaryOp.LT, col("a"), col("b")),
+                            bin(BinaryOp.LT, col("b"), col("c")),
+                        )
                     where("a = 1 AND NOT b = 2") shouldBe
-                            bin(
-                                BinaryOp.AND,
-                                bin(BinaryOp.EQ, col("a"), num(1)),
-                                Unary(UnaryOp.NOT, bin(BinaryOp.EQ, col("b"), num(2))),
-                            )
+                        bin(
+                            BinaryOp.AND,
+                            bin(BinaryOp.EQ, col("a"), num(1)),
+                            Unary(UnaryOp.NOT, bin(BinaryOp.EQ, col("b"), num(2))),
+                        )
                 }
             }
 
             `when`("several BETWEEN predicates are joined by AND") {
                 then("each keeps its own bounds, which can be columns") {
                     where("x BETWEEN 1 AND 2 AND y BETWEEN 3 AND 4") shouldBe
-                            bin(
-                                BinaryOp.AND,
-                                Between(col("x"), num(1), num(2), negated = false),
-                                Between(col("y"), num(3), num(4), negated = false),
-                            )
+                        bin(
+                            BinaryOp.AND,
+                            Between(col("x"), num(1), num(2), negated = false),
+                            Between(col("y"), num(3), num(4), negated = false),
+                        )
                     where("x BETWEEN a AND b") shouldBe Between(col("x"), col("a"), col("b"), negated = false)
                 }
             }
@@ -125,20 +129,20 @@ class ParserEdgeCasesTest :
             `when`("IN lists hold parenthesized expressions, or NOT precedes a negated IN") {
                 then("items are full expressions, and NOT wraps the negated predicate") {
                     where("x IN ((1 + 2), 3)") shouldBe
-                            InList(col("x"), listOf(bin(BinaryOp.ADD, num(1), num(2)), num(3)), negated = false)
+                        InList(col("x"), listOf(bin(BinaryOp.ADD, num(1), num(2)), num(3)), negated = false)
                     where("NOT x NOT IN (1)") shouldBe
-                            Unary(UnaryOp.NOT, InList(col("x"), listOf(num(1)), negated = true))
+                        Unary(UnaryOp.NOT, InList(col("x"), listOf(num(1)), negated = true))
                 }
             }
 
             `when`("names are words that are keywords only in some places, or are quoted") {
                 then("they are ordinary columns") {
                     where("key = 1 AND desc > asc") shouldBe
-                            bin(
-                                BinaryOp.AND,
-                                bin(BinaryOp.EQ, col("key"), num(1)),
-                                bin(BinaryOp.GT, col("desc"), col("asc")),
-                            )
+                        bin(
+                            BinaryOp.AND,
+                            bin(BinaryOp.EQ, col("key"), num(1)),
+                            bin(BinaryOp.GT, col("desc"), col("asc")),
+                        )
                     where("table = index") shouldBe bin(BinaryOp.EQ, col("table"), col("index"))
                     where("\"select\" = 1") shouldBe bin(BinaryOp.EQ, col("select"), num(1))
                 }
@@ -156,13 +160,17 @@ class ParserEdgeCasesTest :
             `when`("comments, newlines and missing spaces surround the operators") {
                 then("they do not change the tree") {
                     where("a = 1 -- first\n AND /* second */ b = 2") shouldBe
-                            bin(BinaryOp.AND, bin(BinaryOp.EQ, col("a"), num(1)), bin(BinaryOp.EQ, col("b"), num(2)))
+                        bin(BinaryOp.AND, bin(BinaryOp.EQ, col("a"), num(1)), bin(BinaryOp.EQ, col("b"), num(2)))
                     where("a=1 AND b<>2 OR c>=3") shouldBe
+                        bin(
+                            BinaryOp.OR,
                             bin(
-                                BinaryOp.OR,
-                                bin(BinaryOp.AND, bin(BinaryOp.EQ, col("a"), num(1)), bin(BinaryOp.NE, col("b"), num(2))),
-                                bin(BinaryOp.GE, col("c"), num(3)),
-                            )
+                                BinaryOp.AND,
+                                bin(BinaryOp.EQ, col("a"), num(1)),
+                                bin(BinaryOp.NE, col("b"), num(2)),
+                            ),
+                            bin(BinaryOp.GE, col("c"), num(3)),
+                        )
                 }
             }
         }
@@ -195,29 +203,38 @@ class ParserEdgeCasesTest :
         given("SELECT variations") {
             `when`("only LIMIT or only OFFSET is given") {
                 then("the other stays null") {
-                    parse("SELECT * FROM t LIMIT 3") shouldBe Select(listOf(AllColumns), "t", null, emptyList(), 3, null)
-                    parse("SELECT * FROM t OFFSET 5") shouldBe Select(listOf(AllColumns), "t", null, emptyList(), null, 5)
+                    parse("SELECT * FROM t LIMIT 3") shouldBe
+                        Select(listOf(AllColumns), "t", null, emptyList(), 3, null)
+                    parse("SELECT * FROM t OFFSET 5") shouldBe
+                        Select(listOf(AllColumns), "t", null, emptyList(), null, 5)
                 }
             }
 
             `when`("ORDER BY lists several columns with and without directions") {
                 then("ASC and no direction are both ascending") {
                     (parse("SELECT * FROM t ORDER BY a ASC, b DESC, c") as Select).orderBy shouldBe
-                            listOf(OrderItem("a", false), OrderItem("b", true), OrderItem("c", false))
+                        listOf(OrderItem("a", false), OrderItem("b", true), OrderItem("c", false))
                 }
             }
 
             `when`("the select list holds literals") {
                 then("each is an expression item") {
                     (parse("SELECT 1, 'a', NULL FROM t") as Select).columns shouldBe
-                            listOf(ExprItem(num(1)), ExprItem(Literal("a")), ExprItem(Literal(null)))
+                        listOf(ExprItem(num(1)), ExprItem(Literal("a")), ExprItem(Literal(null)))
                 }
             }
 
             `when`("reserved words are quoted to be used as names") {
                 then("quoting keeps both the word and its case") {
                     parse("SELECT \"from\", \"Select\" FROM \"T\"") shouldBe
-                            Select(listOf(ExprItem(col("from")), ExprItem(col("Select"))), "T", null, emptyList(), null, null)
+                        Select(
+                            listOf(ExprItem(col("from")), ExprItem(col("Select"))),
+                            "T",
+                            null,
+                            emptyList(),
+                            null,
+                            null,
+                        )
                 }
             }
 
@@ -235,31 +252,36 @@ class ParserEdgeCasesTest :
             `when`("values are expressions") {
                 then("each is parsed as a full expression") {
                     parse("INSERT INTO t VALUES (1 + 1, -1, NULL, 'x', TRUE)") shouldBe
-                            Insert(
-                                "t",
-                                null,
+                        Insert(
+                            "t",
+                            null,
+                            listOf(
                                 listOf(
-                                    listOf(
-                                        bin(BinaryOp.ADD, num(1), num(1)),
-                                        Unary(UnaryOp.NEG, num(1)),
-                                        Literal(null),
-                                        Literal("x"),
-                                        Literal(true),
-                                    ),
+                                    bin(BinaryOp.ADD, num(1), num(1)),
+                                    Unary(UnaryOp.NEG, num(1)),
+                                    Literal(null),
+                                    Literal("x"),
+                                    Literal(true),
                                 ),
-                            )
+                            ),
+                        )
                     parse("INSERT INTO t VALUES ((1 + 2) * 3)") shouldBe
-                            Insert("t", null, listOf(listOf(bin(BinaryOp.MUL, bin(BinaryOp.ADD, num(1), num(2)), num(3)))))
+                        Insert(
+                            "t",
+                            null,
+                            listOf(listOf(bin(BinaryOp.MUL, bin(BinaryOp.ADD, num(1), num(2)), num(3)))),
+                        )
                 }
             }
 
             `when`("there are three rows, quoted names, or words that are keywords only in some places as columns") {
                 then("rows keep their order and names are resolved as usual") {
                     parse("INSERT INTO t (a) VALUES (1), (2), (3)") shouldBe
-                            Insert("t", listOf("a"), listOf(listOf(num(1)), listOf(num(2)), listOf(num(3))))
-                    parse("INSERT INTO \"T\" (\"A\") VALUES (1)") shouldBe Insert("T", listOf("A"), listOf(listOf(num(1))))
+                        Insert("t", listOf("a"), listOf(listOf(num(1)), listOf(num(2)), listOf(num(3))))
+                    parse("INSERT INTO \"T\" (\"A\") VALUES (1)") shouldBe
+                        Insert("T", listOf("A"), listOf(listOf(num(1))))
                     parse("INSERT INTO t (key, table) VALUES (1, 2);") shouldBe
-                            Insert("t", listOf("key", "table"), listOf(listOf(num(1), num(2))))
+                        Insert("t", listOf("key", "table"), listOf(listOf(num(1), num(2))))
                 }
             }
         }
@@ -269,28 +291,32 @@ class ParserEdgeCasesTest :
                 then("each assignment keeps its right-hand side") {
                     parse("UPDATE t SET a = 1") shouldBe Update("t", listOf(Assignment("a", num(1))), null)
                     parse("UPDATE t SET a = (b + 1) * 2") shouldBe
-                            Update(
-                                "t",
-                                listOf(Assignment("a", bin(BinaryOp.MUL, bin(BinaryOp.ADD, col("b"), num(1)), num(2)))),
-                                null,
-                            )
+                        Update(
+                            "t",
+                            listOf(Assignment("a", bin(BinaryOp.MUL, bin(BinaryOp.ADD, col("b"), num(1)), num(2)))),
+                            null,
+                        )
                     parse("UPDATE t SET a = b, b = a") shouldBe
-                            Update("t", listOf(Assignment("a", col("b")), Assignment("b", col("a"))), null)
+                        Update("t", listOf(Assignment("a", col("b")), Assignment("b", col("a"))), null)
                 }
             }
 
             `when`("an UPDATE uses words that are keywords only in some places, quoted names and a grouped WHERE") {
                 then("they resolve as ordinary names and the grouping is kept") {
                     parse("UPDATE t SET key = 1 WHERE desc = 2 AND (a = 1 OR b = 2)") shouldBe
-                            Update(
-                                "t",
-                                listOf(Assignment("key", num(1))),
+                        Update(
+                            "t",
+                            listOf(Assignment("key", num(1))),
+                            bin(
+                                BinaryOp.AND,
+                                bin(BinaryOp.EQ, col("desc"), num(2)),
                                 bin(
-                                    BinaryOp.AND,
-                                    bin(BinaryOp.EQ, col("desc"), num(2)),
-                                    bin(BinaryOp.OR, bin(BinaryOp.EQ, col("a"), num(1)), bin(BinaryOp.EQ, col("b"), num(2))),
+                                    BinaryOp.OR,
+                                    bin(BinaryOp.EQ, col("a"), num(1)),
+                                    bin(BinaryOp.EQ, col("b"), num(2)),
                                 ),
-                            )
+                            ),
+                        )
                     parse("UPDATE \"T\" SET \"A\" = 1") shouldBe Update("T", listOf(Assignment("A", num(1))), null)
                 }
             }
@@ -298,14 +324,14 @@ class ParserEdgeCasesTest :
             `when`("a DELETE has a mixed condition, or a trailing semicolon") {
                 then("it parses the full condition") {
                     parse("DELETE FROM t WHERE a = 1 OR b = 2 AND NOT c") shouldBe
-                            Delete(
-                                "t",
-                                bin(
-                                    BinaryOp.OR,
-                                    bin(BinaryOp.EQ, col("a"), num(1)),
-                                    bin(BinaryOp.AND, bin(BinaryOp.EQ, col("b"), num(2)), Unary(UnaryOp.NOT, col("c"))),
-                                ),
-                            )
+                        Delete(
+                            "t",
+                            bin(
+                                BinaryOp.OR,
+                                bin(BinaryOp.EQ, col("a"), num(1)),
+                                bin(BinaryOp.AND, bin(BinaryOp.EQ, col("b"), num(2)), Unary(UnaryOp.NOT, col("c"))),
+                            ),
+                        )
                     parse("DELETE FROM t;") shouldBe Delete("t", null)
                 }
             }
@@ -324,21 +350,26 @@ class ParserEdgeCasesTest :
             `when`("the table constraint comes first, or is named with several columns") {
                 then("items keep their written order") {
                     parse("CREATE TABLE t (PRIMARY KEY (id), id INT)") shouldBe
-                            CreateTable("t", listOf(PrimaryKeyConstraint(listOf("id")), notNull("id")))
+                        CreateTable("t", listOf(PrimaryKeyConstraint(listOf("id")), notNull("id")))
                     parse("CREATE TABLE t (CONSTRAINT pk PRIMARY KEY (a, b), c INT)") shouldBe
-                            CreateTable("t", listOf(PrimaryKeyConstraint(listOf("a", "b"), "pk"), notNull("c")))
+                        CreateTable("t", listOf(PrimaryKeyConstraint(listOf("a", "b"), "pk"), notNull("c")))
                 }
             }
 
             `when`("names are quoted, and types differ") {
                 then("quoted names keep their case and type names are lowercased") {
                     parse("CREATE TABLE \"Order\" (\"Id\" INT, \"Name\" TEXT)") shouldBe
-                            CreateTable("Order", listOf(notNull("Id"), notNull("Name", "text")))
+                        CreateTable("Order", listOf(notNull("Id"), notNull("Name", "text")))
                     parse("CREATE TABLE t (a BIGINT, b VARCHAR, c DOUBLE, d BOOLEAN)") shouldBe
-                            CreateTable(
-                                "t",
-                                listOf(notNull("a", "bigint"), notNull("b", "varchar"), notNull("c", "double"), notNull("d", "boolean")),
-                            )
+                        CreateTable(
+                            "t",
+                            listOf(
+                                notNull("a", "bigint"),
+                                notNull("b", "varchar"),
+                                notNull("c", "double"),
+                                notNull("d", "boolean"),
+                            ),
+                        )
                     parse("create table T (A int);") shouldBe CreateTable("t", listOf(notNull("a")))
                 }
             }
@@ -348,18 +379,22 @@ class ParserEdgeCasesTest :
             `when`("an index has several columns with different directions, or odd names") {
                 then("each column keeps its own direction") {
                     parse("CREATE INDEX idx ON t (a ASC, b DESC, c)") shouldBe
-                            CreateIndex(
-                                "idx",
-                                "t",
-                                listOf(IndexColumnDef("a", false), IndexColumnDef("b", true), IndexColumnDef("c", false)),
-                                unique = false,
-                            )
+                        CreateIndex(
+                            "idx",
+                            "t",
+                            listOf(
+                                IndexColumnDef("a", false),
+                                IndexColumnDef("b", true),
+                                IndexColumnDef("c", false),
+                            ),
+                            unique = false,
+                        )
                     parse("CREATE UNIQUE INDEX u ON t (a DESC)") shouldBe
-                            CreateIndex("u", "t", listOf(IndexColumnDef("a", true)), unique = true)
+                        CreateIndex("u", "t", listOf(IndexColumnDef("a", true)), unique = true)
                     parse("CREATE INDEX key ON table (desc)") shouldBe
-                            CreateIndex("key", "table", listOf(IndexColumnDef("desc", false)), unique = false)
+                        CreateIndex("key", "table", listOf(IndexColumnDef("desc", false)), unique = false)
                     parse("CREATE INDEX \"Idx\" ON \"T\" (\"A\" DESC)") shouldBe
-                            CreateIndex("Idx", "T", listOf(IndexColumnDef("A", true)), unique = false)
+                        CreateIndex("Idx", "T", listOf(IndexColumnDef("A", true)), unique = false)
                 }
             }
 
@@ -370,12 +405,14 @@ class ParserEdgeCasesTest :
                 }
             }
 
-            `when`("altering with modifiers, odd casing, or a column named like a keyword that is one only in some places") {
+            `when`(
+                "altering with modifiers, odd casing, or a column named like a keyword that is one only in some places",
+            ) {
                 then("ADD takes a full column definition and DROP takes a name") {
                     parse("ALTER TABLE t ADD COLUMN c INT NOT NULL") shouldBe
-                            AddColumn("t", ColumnDef("c", "int", notNull = true, primaryKey = false))
+                        AddColumn("t", ColumnDef("c", "int", notNull = true, primaryKey = false))
                     parse("ALTER TABLE t ADD c INT PRIMARY KEY") shouldBe
-                            AddColumn("t", ColumnDef("c", "int", notNull = false, primaryKey = true))
+                        AddColumn("t", ColumnDef("c", "int", notNull = false, primaryKey = true))
                     parse("ALTER TABLE t ADD add INT") shouldBe AddColumn("t", notNull("add"))
                     parse("ALTER TABLE t DROP COLUMN \"C\"") shouldBe DropColumn("t", "C")
                     parse("Alter Table T Add Column C Int") shouldBe AddColumn("t", notNull("c"))
@@ -414,7 +451,7 @@ class ParserEdgeCasesTest :
                     errorAt("SELECT select FROM t", "select", "an expression")
                     errorAt("SELECT * FROM select", "select", "identifier")
                     parse("SELECT \"select\" FROM \"from\"") shouldBe
-                            Select(listOf(ExprItem(col("select"))), "from", null, emptyList(), null, null)
+                        Select(listOf(ExprItem(col("select"))), "from", null, emptyList(), null, null)
                 }
             }
 
@@ -559,7 +596,11 @@ class ParserEdgeCasesTest :
 
             `when`("they repeat 200 times") {
                 then("NESTING_TOO_DEEP is reported") {
-                    for (hostile in listOf(parenthesized(200) + " = 1", "NOT ".repeat(200) + "a", "- ".repeat(200) + "a = 1")) {
+                    for (hostile in listOf(
+                        parenthesized(200) + " = 1",
+                        "NOT ".repeat(200) + "a",
+                        "- ".repeat(200) + "a = 1",
+                    )) {
                         shouldThrowCode<SqlSyntaxException>(ErrorCode.NESTING_TOO_DEEP) {
                             parse("SELECT * FROM t WHERE $hostile")
                         }

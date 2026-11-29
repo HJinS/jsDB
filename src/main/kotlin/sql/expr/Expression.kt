@@ -1,12 +1,12 @@
 package sql.expr
 
 import exception.DatabaseException
-import java.math.BigDecimal
 import schema.ColumnType
 import schema.Row
 import util.EntityType
 import util.ErrorCode
 import util.SQLErrorDetail
+import java.math.BigDecimal
 
 /**
  * A bound expression that produces a value from a row: a literal or a column. Built by [Binder], which has already
@@ -31,13 +31,21 @@ data class LiteralExpr(val value: Any?) : ValueExpr {
     override val type: ColumnType?
         get() = when (value) {
             null -> null
+
             is Long -> ColumnType.LONG
+
             is BigDecimal -> ColumnType.DOUBLE
+
             is String -> ColumnType.STRING
+
             is Boolean -> ColumnType.BOOLEAN
+
             else -> throw DatabaseException(
                 ErrorCode.UNEXPECTED,
-                SQLErrorDetail(reason = "unexpected literal ${value::class.simpleName}", entityType = EntityType.EXPRESSION)
+                SQLErrorDetail(
+                    reason = "unexpected literal ${value::class.simpleName}",
+                    entityType = EntityType.EXPRESSION,
+                ),
             )
         }
 
@@ -54,7 +62,7 @@ data class Comparison(val op: CompareOp, val left: ValueExpr, val right: ValueEx
     override fun test(row: Row): TriBool {
         val l = left.eval(row) ?: return TriBool.UNKNOWN
         val r = right.eval(row) ?: return TriBool.UNKNOWN
-        return if(op.matches(compareSqlValues(l, r))) TriBool.TRUE else TriBool.FALSE
+        return if (op.matches(compareSqlValues(l, r))) TriBool.TRUE else TriBool.FALSE
     }
 }
 
@@ -75,7 +83,5 @@ data class Not(val operand: Predicate) : Predicate {
 
 /** `operand IS NULL`, or `IS NOT NULL` when [negated]. The one test that sees NULL: it is only ever TRUE or FALSE. */
 data class IsNullPredicate(val operand: ValueExpr, val negated: Boolean) : Predicate {
-    override fun test(row: Row): TriBool =
-        if ((operand.eval(row) == null) != negated) TriBool.TRUE else TriBool.FALSE
+    override fun test(row: Row): TriBool = if ((operand.eval(row) == null) != negated) TriBool.TRUE else TriBool.FALSE
 }
-

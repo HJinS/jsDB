@@ -5,4 +5,3 @@ package catalog.data
  * See `catalog.toRow()`.
  */
 @JvmInline value class ColumnRaw(val values: List<Any?>)
-

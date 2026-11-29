@@ -8,4 +8,5 @@ class SqlSyntaxException(
     override val code: ErrorCode,
     override val detail: SyntaxErrorDetail,
     cause: Throwable? = null,
-) : RuntimeException(detail.toMessage(code), cause), CodedException
+) : RuntimeException(detail.toMessage(code), cause),
+    CodedException

@@ -19,8 +19,8 @@ class PageLock(
     @PublishedApi internal val frame: Frame,
     private val bufferPoolManager: BufferPoolManager,
     isReadLocked: Boolean = false,
-    isWriteLocked: Boolean = false
-): AutoCloseable {
+    isWriteLocked: Boolean = false,
+) : AutoCloseable {
     var isReadLocked: Boolean = isReadLocked
         private set
 
@@ -34,9 +34,9 @@ class PageLock(
         get() = frame.pageId.get()
 
     /** Releases whichever latch ([isReadLocked]/[isWriteLocked]) is currently held, without unpinning. */
-    fun unlock(){
-        if(isReadLocked) frame.latch.readLock().unlock()
-        if(isWriteLocked) frame.latch.writeLock().unlock()
+    fun unlock() {
+        if (isReadLocked) frame.latch.readLock().unlock()
+        if (isWriteLocked) frame.latch.writeLock().unlock()
         isReadLocked = false
         isWriteLocked = false
     }
@@ -58,9 +58,7 @@ class PageLock(
      * Read-only access to the frame's bytes.
      * Does not itself acquire a lock — the caller is expected to already hold read or write.
      * */
-    inline fun <T> asReadView(viewFactory: (ByteBuffer) -> T): T {
-        return viewFactory(frame.data)
-    }
+    inline fun <T> asReadView(viewFactory: (ByteBuffer) -> T): T = viewFactory(frame.data)
 
     /**
      * Mutable access to the frame's bytes;
@@ -74,7 +72,7 @@ class PageLock(
     }
 
     /** Marks the frame dirty without going through [asWriteView] (e.g. after a raw buffer mutation). */
-    fun setDirty(){
+    fun setDirty() {
         this.isDirty = true
         frame.isDirty.set(true)
     }
@@ -88,8 +86,8 @@ class PageLock(
      * supports this write-to-read downgrade), then releases the write lock. No other thread can
      * ever observe this frame with neither lock held.
      * */
-    fun downgradeLock(){
-        if(isWriteLocked){
+    fun downgradeLock() {
+        if (isWriteLocked) {
             frame.latch.readLock().lock()
             frame.latch.writeLock().unlock()
             isWriteLocked = false

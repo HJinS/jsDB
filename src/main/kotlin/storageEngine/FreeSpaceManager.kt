@@ -1,10 +1,10 @@
 package storageEngine
 
 import util.INVALID_PAGE_ID
+import util.LockMode
 import util.META_PAGE_ID
 import util.MetaPageOffset
 import util.PageHeaderOffset
-import util.LockMode
 
 /**
  * Tracks reusable ("freed") page ids as a singly-linked list threaded through the pages
@@ -21,18 +21,16 @@ import util.LockMode
  * `fetchPage` rejects anything that isn't a live B+Tree node page — the meta page and freed pages
  * (whose type/content are no longer a valid node) would fail that check.
  * */
-class FreeSpaceManager (
-    private val bufferPoolManager: BufferPoolManager
-){
+class FreeSpaceManager(private val bufferPoolManager: BufferPoolManager) {
 
     /** Pops one page id off the free list, or allocates a brand-new one if the list is empty. */
-    fun getFreePageID(): Long{
+    fun getFreePageID(): Long {
         val pageLock = bufferPoolManager.fetchPage(META_PAGE_ID, LockMode.WRITE)
         var freePageID: Long = INVALID_PAGE_ID
         pageLock.asWriteView { buffer ->
             val freeListHeadPageID = buffer.getLong(MetaPageOffset.FREE_LIST_HEAD_PAGE_ID.offset)
-            freePageID = if(freeListHeadPageID != INVALID_PAGE_ID){
-                val freePageLock = bufferPoolManager.fetchPage(freeListHeadPageID,  LockMode.WRITE)
+            freePageID = if (freeListHeadPageID != INVALID_PAGE_ID) {
+                val freePageLock = bufferPoolManager.fetchPage(freeListHeadPageID, LockMode.WRITE)
                 val nextFreePageID = freePageLock.asReadView { freeBuffer ->
                     // Reads the freed page's LEFT_SIBLING_PAGE_ID, repurposed as the free list's next pointer.
                     freeBuffer.getLong(PageHeaderOffset.LEFT_SIBLING_PAGE_ID.offset)
@@ -40,7 +38,7 @@ class FreeSpaceManager (
                 buffer.putLong(MetaPageOffset.FREE_LIST_HEAD_PAGE_ID.offset, nextFreePageID)
                 freePageLock.close()
                 freeListHeadPageID
-            } else{
+            } else {
                 val nextPageID = buffer.getLong(MetaPageOffset.NEXT_PAGE_ID.offset)
                 buffer.putLong(MetaPageOffset.NEXT_PAGE_ID.offset, nextPageID + 1)
                 nextPageID
@@ -55,7 +53,7 @@ class FreeSpaceManager (
      * [newFreePageID] is still resident in the buffer pool ([StorageManager.deletePage] relies on
      * this — see BUG-018 in `history/bugs/`), since this writes into that page's own header.
      * */
-    fun addFreePageID(newFreePageID: Long){
+    fun addFreePageID(newFreePageID: Long) {
         val pageLock = bufferPoolManager.fetchPage(META_PAGE_ID, LockMode.WRITE)
         pageLock.asWriteView { buffer ->
             val freeListHeadPageID = buffer.getLong(MetaPageOffset.FREE_LIST_HEAD_PAGE_ID.offset)

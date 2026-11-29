@@ -6,7 +6,6 @@ import util.PageHeaderOffset
 import util.PageType
 import java.nio.ByteBuffer
 
-
 /**
  * The fixed-size page header shared by every B+Tree node page — see [PageHeaderOffset] for the
  * exact byte layout. [SlottedPage] builds the variable-length record area on top of this.
@@ -14,17 +13,17 @@ import java.nio.ByteBuffer
 open class Page(
     val indexConfig: IndexConfig,
     internal val data: ByteBuffer,
-    internal val pageId: Long = INVALID_PAGE_ID
-){
+    internal val pageId: Long = INVALID_PAGE_ID,
+) {
 
     /** Writes a fresh, empty header into [data] — must be called once for a brand-new page (see `StorageManager.newPage`). */
-    fun initData(){
+    fun initData() {
         data.putLong(PageHeaderOffset.PAGE_ID.offset, pageId)
         data.put(PageHeaderOffset.PAGE_TYPE.offset, PageType.EMPTY.value)
         data.put(PageHeaderOffset.RESERVED_ONE.offset, 0)
         data.putShort(PageHeaderOffset.RECORD_COUNT.offset, 0)
         data.putShort(PageHeaderOffset.FREE_SPACE_START.offset, HEADER_SIZE.toShort())
-        data.putShort(PageHeaderOffset.FREE_SPACE_END.offset, (indexConfig.pageSize-1).toShort())
+        data.putShort(PageHeaderOffset.FREE_SPACE_END.offset, (indexConfig.pageSize - 1).toShort())
         data.putShort(PageHeaderOffset.RESERVED_THREE.offset, 0)
         data.putShort(PageHeaderOffset.RESERVED_TWO.offset, 0)
         data.putLong(PageHeaderOffset.PARENT_PAGE_ID.offset, 0)
@@ -34,7 +33,8 @@ open class Page(
     }
 
     var type: PageType
-        get() = PageType.fromValue(data[PageHeaderOffset.PAGE_TYPE.offset]) ?: throw IllegalStateException("Page type should be set")
+        get() = PageType.fromValue(data[PageHeaderOffset.PAGE_TYPE.offset])
+            ?: throw IllegalStateException("Page type should be set")
         set(value) {
             data.put(PageHeaderOffset.PAGE_TYPE.offset, value.value)
         }
@@ -91,7 +91,7 @@ open class Page(
      * Bumps [recordCount] by one and advances [freeSpaceStart] by one slot's worth of space
      * (called by [SlottedPage.insertData] after writing a new slot).
      * */
-    internal fun increaseRecordCount(){
+    internal fun increaseRecordCount() {
         val recordCount = data.getShort(PageHeaderOffset.RECORD_COUNT.offset)
         val freeSpaceStartIdx = freeSpaceStart
         data.putShort(PageHeaderOffset.RECORD_COUNT.offset, (recordCount + 1).toShort())
@@ -99,14 +99,14 @@ open class Page(
     }
 
     /** Mirror of [increaseRecordCount] for a removed slot. */
-    internal fun decreaseRecordCount(){
+    internal fun decreaseRecordCount() {
         val recordCount = data.getShort(PageHeaderOffset.RECORD_COUNT.offset)
         val freeSpaceStartIdx = freeSpaceStart
         data.putShort(PageHeaderOffset.RECORD_COUNT.offset, (recordCount - 1).toShort())
         data.putShort(PageHeaderOffset.FREE_SPACE_START.offset, (freeSpaceStartIdx - SLOT_SIZE).toShort())
     }
 
-    companion object{
+    companion object {
         internal const val HEADER_SIZE = 56
         internal const val SLOT_SIZE: Short = 4
     }
