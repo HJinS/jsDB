@@ -1,0 +1,19 @@
+# Project detekt rules, on top of detekt's defaults (buildUponDefaultConfig = true in build.gradle.kts):
+# only the differences from the defaults are listed here.
+#
+# Formatting belongs to ktlint (.editorconfig); detekt only judges code quality, so the rules that would report
+# the same thing twice are off here.
+
+style:
+  MaxLineLength:
+    active: false # ktlint: max_line_length
+  NewLineAtEndOfFile:
+    active: false # ktlint: final-newline
+  WildcardImport:
+    active: false # ktlint: no-wildcard-imports
+
+naming:
+  PackageNaming:
+    # The project's packages are camelCase from the first segment (storageEngine); detekt's default only allows that
+    # after the first dot.
+    packagePattern: '[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*'

@@ -6,6 +6,8 @@ plugins {
     kotlin("plugin.serialization") version kotlinVersion
     application
     id("org.jetbrains.kotlinx.kover") version "0.9.9"
+    id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
+    id("dev.detekt") version "2.0.0-alpha.6"
 }
 
 java {
@@ -70,4 +72,15 @@ kotlin {
 
 application {
     mainClass.set("MainKt")
+}
+
+// --- Lint: the project's rules live in .editorconfig (ktlint) and config/detekt/detekt.yml, not in any editor ---
+ktlint {
+    version.set("1.8.0")
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    config.setFrom(files("config/detekt/detekt.yml"))
+    baseline = file("config/detekt/baseline.xml")
 }
