@@ -54,6 +54,7 @@ class DataBase(private val config: SimpleConfig) {
     private val storageManager =
         StorageManager(freeSpaceManager, bufferPoolManager, config.indexConfig)
     private val lock = ReentrantReadWriteLock()
+    private val schemaRegistry = SchemaRegistry()
     private lateinit var catalogManager: CatalogManager
 
     /**
@@ -251,6 +252,9 @@ class DataBase(private val config: SimpleConfig) {
                         catalogManager.updateIndexRootPageId(indexName, newRoot)
                     },
                 )
+            schemaRegistry.registerBTree(indexId, index)
+            // createTable's own primary index isn't a schema change: that Table starts at version 0 right after this.
+            if (!isPrimary) schemaRegistry.bumpVersion(tableData.tableId)
             backfillEntries?.forEach { (indexKey, indexValue) -> index.insert(indexKey, indexValue) }
             return IndexHandle(
                 indexData,
@@ -284,7 +288,8 @@ class DataBase(private val config: SimpleConfig) {
                     indexData.tableName,
                     indexName == targetTableData.primaryIndexName,
                 )
-            val index =
+
+            val index = schemaRegistry.btree(indexData.indexId) {
                 BTree(
                     indexName,
                     indexData.tableName,
@@ -295,6 +300,7 @@ class DataBase(private val config: SimpleConfig) {
                         catalogManager.updateIndexRootPageId(indexName, newRoot)
                     },
                 )
+            }
             return IndexHandle(
                 indexData,
                 index,
@@ -381,12 +387,8 @@ class DataBase(private val config: SimpleConfig) {
                 )
             val rowSchema = resolveIndexValueSchema(tableRow.primaryIndexName, tableName, true)
             catalogManager.updatePrimaryIndexName(tableName, primaryIdxName)
-            return Table(
-                rowSchema,
-                primaryIndex,
-                emptyMap(),
-                lock.readLock(),
-            )
+            val version = schemaRegistry.versionOrStart(tableId)
+            return newTable(tableId, tableName, TableSnapshot(version, rowSchema, primaryIndex, emptyMap()))
         }
     }
 
@@ -396,33 +398,8 @@ class DataBase(private val config: SimpleConfig) {
      */
     fun loadTable(tableName: String): Table {
         lock.read {
-            val tableData =
-                catalogManager.resolveTable(tableName)
-                    ?: throw CatalogException(
-                        ErrorCode.UNDEFINED_TABLE,
-                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
-                    )
-            val primaryIdxName =
-                tableData.primaryIndexName
-                    ?: throw DatabaseException(
-                        ErrorCode.UNDEFINED_OBJECT,
-                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName),
-                    )
-            val primaryIdxHandle = loadIndex(primaryIdxName)
-            val rowSchema = resolveIndexValueSchema(tableData.primaryIndexName, tableName, true)
-            val secondaryIndexes =
-                catalogManager
-                    .getIndexes(tableName)
-                    .filter { !it.isPrimary }
-                    .map { it.indexName }
-                    .associateWith { loadIndex(it) }
-
-            return Table(
-                rowSchema,
-                primaryIdxHandle,
-                secondaryIndexes,
-                lock.readLock(),
-            )
+            val (snapshot, tableId) = snapshotOf(tableName)
+            return newTable(tableId, tableName, snapshot)
         }
     }
 
@@ -460,6 +437,8 @@ class DataBase(private val config: SimpleConfig) {
             catalogManager.dropIndex(primaryIdxName)
             catalogManager.dropColumns(tableData.tableId)
             catalogManager.dropTable(tableData.tableName)
+            (secondaryIndexes + primaryIdxHandle).forEach { schemaRegistry.forgetIndex(it.metadata.indexId) }
+            schemaRegistry.forgetTable(tableData.tableId)
         }
     }
 
@@ -476,6 +455,9 @@ class DataBase(private val config: SimpleConfig) {
                         ErrorCode.UNDEFINED_OBJECT,
                         SQLErrorDetail(entityType = EntityType.INDEX, entityName = indexName),
                     )
+
+            val tableData = catalogManager.resolveTable(indexData.tableName)
+
             requireOrThrow(!indexData.isPrimary) {
                 DatabaseException(
                     ErrorCode.DEPENDENT_OBJECTS_STILL_EXIST,
@@ -487,8 +469,18 @@ class DataBase(private val config: SimpleConfig) {
                     ),
                 )
             }
+
+            requireOrThrow(tableData != null) {
+                CatalogException(
+                    ErrorCode.UNDEFINED_TABLE,
+                    SQLErrorDetail(entityType = EntityType.TABLE, entityName = indexData.tableName),
+                )
+            }
+
             loadIndex(indexName).btree.destroy()
             catalogManager.dropIndex(indexName)
+            schemaRegistry.forgetIndex(indexData.indexId)
+            schemaRegistry.bumpVersion(tableData.tableId)
         }
     }
 
@@ -553,6 +545,7 @@ class DataBase(private val config: SimpleConfig) {
                 val newValueBytes = newSerializer.serialize(newValues)
                 primaryBTree.update(key, key, newValueBytes)
             }
+            schemaRegistry.bumpVersion(tableId)
         }
     }
 
@@ -619,6 +612,7 @@ class DataBase(private val config: SimpleConfig) {
                 primaryBTree.update(key, key, newValueBytes)
             }
             catalogManager.removeColumn(tableId, targetColumn.ordinal)
+            schemaRegistry.bumpVersion(tableId)
         }
     }
 
@@ -690,5 +684,56 @@ class DataBase(private val config: SimpleConfig) {
         val newRowColumns = oldSchema.rowColumns.map { it.copy() }.toMutableList()
         newRowColumns.removeAt(ordinal)
         return RowSchema(newRowColumns.toList())
+    }
+
+    /**
+     * A [Table] that checks [tableId]'s schema version before every operation (#90). [tableName] is only used to
+     * reload, which the Table does only after the version lookup has confirmed [tableId] still exists - and since
+     * live table names are unique, the name still means that table; [snapshotOf] double-checks the id anyway.
+     */
+    private fun newTable(tableId: Long, tableName: String, snapshot: TableSnapshot) = Table(
+        snapshot,
+        lock.readLock(),
+        versionLookup = { schemaRegistry.version(tableId) },
+        reload = { snapshotOf(tableName, expectedTableId = tableId).first },
+    )
+
+    /**
+     * [tableName]'s current schema and indexes, with its table id - all read under one read lock, so they describe
+     * the same moment. With [expectedTableId], a table of that name with a different id counts as missing.
+     */
+    private fun snapshotOf(tableName: String, expectedTableId: Long? = null): Pair<TableSnapshot, Long> {
+        lock.read {
+            val tableData =
+                catalogManager.resolveTable(tableName)?.takeIf {
+                    expectedTableId == null ||
+                        it.tableId == expectedTableId
+                }
+                    ?: throw CatalogException(
+                        ErrorCode.UNDEFINED_TABLE,
+                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
+                    )
+            val primaryIdxName =
+                tableData.primaryIndexName
+                    ?: throw DatabaseException(
+                        ErrorCode.UNDEFINED_OBJECT,
+                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName),
+                    )
+            val primaryIdxHandle = loadIndex(primaryIdxName)
+            val rowSchema = resolveIndexValueSchema(tableData.primaryIndexName, tableName, true)
+            val secondaryIndexes =
+                catalogManager
+                    .getIndexes(tableName)
+                    .filter { !it.isPrimary }
+                    .map { it.indexName }
+                    .associateWith { loadIndex(it) }
+            val tableId = tableData.tableId
+            return TableSnapshot(
+                schemaRegistry.versionOrStart(tableId),
+                rowSchema,
+                primaryIdxHandle,
+                secondaryIndexes,
+            ) to tableId
+        }
     }
 }

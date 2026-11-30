@@ -1,5 +1,6 @@
 package database
 
+import exception.CatalogException
 import exception.DatabaseException
 import exception.TableException
 import exception.catchCode
@@ -34,16 +35,39 @@ private val logger = KotlinLogging.logger {}
  * ([IndexHandle.valueSerializer]-encoded); every secondary index instead stores the primary key, so
  * a secondary hit needs one extra lookup through the primary index (see [extractData]).
  *
- * @property rowSchema The table's column layout, shared by every row this instance produces.
- * @property primaryIndex The clustered index rows are actually stored under.
- * @property secondaryIndexes Every other index on this table, keyed by index name.
+ * A Table stays usable for as long as its table exists, whatever else changes it meanwhile (#90): every operation
+ * starts by asking [versionLookup] for the table's current schema version. Gone means the table was dropped
+ * ([ErrorCode.UNDEFINED_TABLE]); different from [snapshot]'s means some DDL changed it, so the operation first swaps in
+ * a fresh [TableSnapshot] from [reload]. Both happen under [readLock], whose write side every DDL holds - so the check
+ * can't race with DDL, and nothing changes again until the operation is over.
+ *
+ * @param snapshot The schema and indexes this Table starts with.
+ * @param readLock The database's shared lock; DDL holds its write side.
+ * @param versionLookup The table's current schema version, or null once it's been dropped.
+ * @param reload Reads the table's current [TableSnapshot]. Only called after [versionLookup] has confirmed the table
+ *   still exists.
  */
 class Table(
-    val rowSchema: RowSchema,
-    private val primaryIndex: IndexHandle,
-    private val secondaryIndexes: Map<String, IndexHandle>,
+    snapshot: TableSnapshot,
     private val readLock: Lock,
+    private val versionLookup: () -> Long?,
+    private val reload: () -> TableSnapshot,
 ) {
+    // Swapped as a whole, so no operation sees a new schema with old indexes or the other way round.
+    @Volatile
+    private var snapshot: TableSnapshot = snapshot
+
+    /** The clustered index rows are actually stored under. */
+    private val primaryIndex: IndexHandle
+        get() = snapshot.primaryIndex
+
+    /** Every other index on this table, keyed by index name. */
+    private val secondaryIndexes: Map<String, IndexHandle>
+        get() = snapshot.secondaryIndexes
+
+    /** The table's column layout, shared by every row this instance produces. */
+    val rowSchema: RowSchema
+        get() = snapshot.rowSchema
 
     val indexes: List<IndexRow> get() = listOf(primaryIndex.metadata) + secondaryIndexes.values.map { it.metadata }
 
@@ -59,6 +83,7 @@ class Table(
      */
     fun insertRow(row: Row) {
         readLock.withLock {
+            checkSnapshot()
             val violatedColumns = row.checkNullViolations()
             requireOrThrow(violatedColumns.isEmpty()) {
                 DatabaseException(
@@ -115,6 +140,7 @@ class Table(
     /** Point lookup by primary key. Returns null if no row is stored under [key]. */
     fun selectByKey(key: List<Any?>): Row? {
         readLock.withLock {
+            checkSnapshot()
             val primaryTree = primaryIndex.btree
             val keySerialized = primaryIndex.keySerializer.serialize(key)
             val searchResult = primaryTree.search(keySerialized)
@@ -214,6 +240,7 @@ class Table(
             )
         }
         readLock.withLock {
+            checkSnapshot()
             val index = resolveIndex(indexName)
             val keyColumns = index.metadata.keyColumns
             val prefixLen = resolveEqualPrefixLen(lowerBound, upperBound)
@@ -289,6 +316,7 @@ class Table(
      */
     fun selectByIndex(indexName: String, key: List<Any?>): Row? {
         readLock.withLock {
+            checkSnapshot()
             val index = resolveIndex(indexName)
             val keySerialized = index.keySerializer.serialize(key)
             val searchedPrimaryKey = index.btree.search(keySerialized) ?: return null
@@ -344,6 +372,7 @@ class Table(
      */
     fun updateRow(key: List<Any?>, newRow: Row) {
         readLock.withLock {
+            checkSnapshot()
             validateUpdate(key, newRow)
             val primaryTree = primaryIndex.btree
             val newPkKeySerialized = primaryIndex.keySerializer.serialize(primaryIndex.extractKey(newRow))
@@ -426,6 +455,7 @@ class Table(
         assign: (Row) -> Row,
     ): Int {
         readLock.withLock {
+            checkSnapshot()
             val targetRows = selectByRange(indexName, lowerBound, upperBound, emptyList(), filter, null, null)
             val updates = targetRows.map { oldRow -> Triple(primaryIndex.extractKey(oldRow), oldRow, assign(oldRow)) }
             updates.forEach { (key, _, newRow) -> validateUpdate(key, newRow) }
@@ -459,6 +489,7 @@ class Table(
      */
     fun deleteRow(key: List<Any?>) {
         readLock.withLock {
+            checkSnapshot()
             val primaryTree = primaryIndex.btree
             val keySerialized = primaryIndex.keySerializer.serialize(key)
             val oldRow =
@@ -514,6 +545,7 @@ class Table(
         filter: ((Row) -> Boolean)? = null,
     ): Int {
         readLock.withLock {
+            checkSnapshot()
             val targetRows = selectByRange(indexName, lowerBound, upperBound, emptyList(), filter, null, null)
             var affectedRowCount = 0
             targetRows.forEach { row ->
@@ -841,5 +873,16 @@ class Table(
                 }
             }
         }
+    }
+
+    /** Called first thing under [readLock] by every operation; see the class doc. */
+    private fun checkSnapshot() {
+        val currentVersion =
+            versionLookup()
+                ?: throw CatalogException(
+                    ErrorCode.UNDEFINED_TABLE,
+                    SQLErrorDetail(entityType = EntityType.TABLE, entityName = primaryIndex.metadata.tableName),
+                )
+        if (currentVersion != snapshot.version) snapshot = reload()
     }
 }
