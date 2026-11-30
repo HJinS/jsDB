@@ -5,6 +5,7 @@ import util.LockMode
 import util.META_PAGE_ID
 import util.MetaPageOffset
 import util.PageHeaderOffset
+import util.PageType
 
 /**
  * Tracks reusable ("freed") page ids as a singly-linked list threaded through the pages
@@ -61,6 +62,10 @@ class FreeSpaceManager(private val bufferPoolManager: BufferPoolManager) {
             val newFreePageLock = bufferPoolManager.fetchPage(newFreePageID, LockMode.WRITE)
             newFreePageLock.asWriteView { newFreeBuffer ->
                 newFreeBuffer.putLong(PageHeaderOffset.LEFT_SIBLING_PAGE_ID.offset, freeListHeadPageID)
+                // No longer a live node (#90): anything still holding this id now gets INVALID_PAGE_TYPE from
+                // StorageManager.fetchPage instead of quietly reading the dead node. getFreePageID reads it through the
+                // buffer pool directly, and newPage re-initialises it.
+                newFreeBuffer.put(PageHeaderOffset.PAGE_TYPE.offset, PageType.EMPTY.value)
             }
             newFreePageLock.close()
         }

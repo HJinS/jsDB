@@ -26,7 +26,7 @@ import kotlin.uuid.Uuid
 
 class CatalogManagerTest :
     BehaviorSpec({
-        val dbPath = "test-catalog-manager-${Uuid.random()}"
+        val dbPath = "test-catalog-manager-${Uuid.random()}.db"
         val config = SimpleConfig(
             storageConfig = StorageConfig(
                 dbPath = dbPath,
@@ -39,7 +39,7 @@ class CatalogManagerTest :
         )
         // getColumns scan cases get their own catalog file so they don't depend on (or disturb)
         // the rows the sequential "A Catalog Manager" scenario below registers.
-        val scanDbPath = "test-catalog-manager-scan-${Uuid.random()}"
+        val scanDbPath = "test-catalog-manager-scan-${Uuid.random()}.db"
         val scanConfig = SimpleConfig(
             storageConfig = StorageConfig(
                 dbPath = scanDbPath,
@@ -51,7 +51,7 @@ class CatalogManagerTest :
             ),
         )
         // Same reasoning: drop cases get their own catalog file too.
-        val dropDbPath = "test-catalog-manager-drop-${Uuid.random()}"
+        val dropDbPath = "test-catalog-manager-drop-${Uuid.random()}.db"
         val dropConfig = SimpleConfig(
             storageConfig = StorageConfig(
                 dbPath = dropDbPath,

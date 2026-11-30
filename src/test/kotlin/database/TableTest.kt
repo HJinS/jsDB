@@ -31,6 +31,7 @@ import schema.Row
 import schema.RowColumn
 import schema.RowSchema
 import util.ErrorCode
+import java.util.concurrent.locks.Lock
 import java.util.concurrent.locks.ReentrantReadWriteLock
 
 class TableTest :
@@ -106,6 +107,16 @@ class TableTest :
         // throwaway lock of its own is enough; see DataBase for the real shared-lock wiring.
         val testReadLock = ReentrantReadWriteLock().readLock()
 
+        // A Table built straight from (mocked) index handles: no DataBase behind it, so its schema never changes and
+        // it's never dropped - version 0 always matches, and reload is never called.
+        fun testTable(rowSchema: RowSchema, primary: IndexHandle, secondaries: Map<String, IndexHandle>, lock: Lock) =
+            Table(
+                snapshot = TableSnapshot(0L, rowSchema, primary, secondaries),
+                readLock = lock,
+                versionLookup = { 0L },
+                reload = { error("a test Table has no DataBase to reload from") },
+            )
+
         fun compositeHandle(btree: BTree) = IndexHandle(
             IndexRow(
                 indexId = 2L,
@@ -125,7 +136,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -166,7 +177,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -190,7 +201,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -215,7 +226,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -241,7 +252,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree, isUnique = false)),
@@ -271,7 +282,7 @@ class TableTest :
         given("a table with a row stored at a key") {
             val primaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     emptyMap(),
@@ -293,7 +304,7 @@ class TableTest :
         given("a table with no row at a key") {
             val primaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     emptyMap(),
@@ -314,7 +325,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -340,7 +351,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -362,7 +373,7 @@ class TableTest :
         given("a table without a secondary index of a given name") {
             val primaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     emptyMap(),
@@ -381,7 +392,7 @@ class TableTest :
         given("a table with no row at the primary key being updated") {
             val primaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     emptyMap(),
@@ -404,7 +415,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -432,7 +443,7 @@ class TableTest :
 
         given("a table updated with a new row that has null in a NOT NULL column") {
             val primaryBtree = mockk<BTree>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
 
             `when`("updating with a null id") {
                 then("NotNullViolation naming that column is thrown before any index is touched") {
@@ -450,7 +461,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -483,7 +494,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -520,7 +531,7 @@ class TableTest :
         given("a table with no row at the primary key being deleted") {
             val primaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     emptyMap(),
@@ -541,7 +552,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -575,7 +586,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     emptyMap(),
@@ -620,7 +631,7 @@ class TableTest :
         given("a range scan with no lower bound") {
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(
+            val table = testTable(
                 rowSchema,
                 primaryHandle(primaryBtree),
                 emptyMap(),
@@ -662,7 +673,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     emptyMap(),
@@ -704,7 +715,7 @@ class TableTest :
 
         given("a range scan on an unknown index name") {
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(mockk<BTree>()),
                     emptyMap(),
@@ -730,7 +741,7 @@ class TableTest :
             val secondaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -776,7 +787,7 @@ class TableTest :
             val secondaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -812,7 +823,7 @@ class TableTest :
         given("a composite index with orderBy matching its declared per-column direction") {
             val compositeBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(mockk<BTree>()),
                     mapOf("composite_idx" to compositeHandle(compositeBtree)),
@@ -840,7 +851,7 @@ class TableTest :
         given("a composite index with orderBy exactly reversed from its declared direction") {
             val compositeBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(mockk<BTree>()),
                     mapOf("composite_idx" to compositeHandle(compositeBtree)),
@@ -868,7 +879,7 @@ class TableTest :
         given("a composite index with orderBy only partially matching its declared direction") {
             val compositeBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(mockk<BTree>()),
                     mapOf("composite_idx" to compositeHandle(compositeBtree)),
@@ -895,7 +906,7 @@ class TableTest :
         given("a composite index with more orderBy columns than free columns") {
             val compositeBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(mockk<BTree>()),
                     mapOf("composite_idx" to compositeHandle(compositeBtree)),
@@ -923,7 +934,7 @@ class TableTest :
         given("a composite index with orderBy naming a free column out of position") {
             val compositeBtree = mockk<BTree>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(mockk<BTree>()),
                     mapOf("composite_idx" to compositeHandle(compositeBtree)),
@@ -951,7 +962,7 @@ class TableTest :
             val compositeBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("composite_idx" to compositeHandle(compositeBtree)),
@@ -1029,7 +1040,7 @@ class TableTest :
         given("an inclusive range scan over a primary index with limit and offset") {
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
 
             val entryCount = 100
             val entries = (1L..entryCount).map {
@@ -1321,7 +1332,7 @@ class TableTest :
             val secondaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -1408,7 +1419,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     emptyMap(),
@@ -1535,7 +1546,7 @@ class TableTest :
             val secondaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -1591,7 +1602,7 @@ class TableTest :
             val secondaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -1621,7 +1632,7 @@ class TableTest :
         given("deleteWhere where a collected row is deleted by someone else before its turn") {
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
             every { cursor.step() } returnsMany ((1L..3L).map { primaryEntry(it) } + null)
             every { cursor.close() } just Runs
             every { primaryBtree.search(null, ScanDirection.FORWARD, false) } returns cursor
@@ -1662,7 +1673,7 @@ class TableTest :
             val secondaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
             val table =
-                Table(
+                testTable(
                     rowSchema,
                     primaryHandle(primaryBtree),
                     mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -1708,7 +1719,7 @@ class TableTest :
 
         given("deleteWhere on an unknown index name") {
             val primaryBtree = mockk<BTree>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
 
             `when`("deleting") {
                 then("UndefinedIndex is thrown before anything is deleted") {
@@ -1728,7 +1739,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(
+            val table = testTable(
                 rowSchema,
                 primaryHandle(primaryBtree),
                 mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -1794,7 +1805,7 @@ class TableTest :
         given("updateWhere with a filter that matches nothing") {
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
             every { cursor.step() } returnsMany ((1L..3L).map { primaryEntry(it) } + null)
             every { cursor.close() } just Runs
             every { primaryBtree.search(null, ScanDirection.FORWARD, false) } returns cursor
@@ -1818,7 +1829,7 @@ class TableTest :
         given("updateWhere where a collected row is deleted by someone else before its turn") {
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
             every { cursor.step() } returnsMany ((1L..3L).map { primaryEntry(it) } + null)
             every { cursor.close() } just Runs
             every { primaryBtree.search(null, ScanDirection.FORWARD, false) } returns cursor
@@ -1857,7 +1868,7 @@ class TableTest :
         given("updateWhere whose assign changes the primary key") {
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
             every { cursor.step() } returnsMany ((1L..2L).map { primaryEntry(it) } + null)
             every { cursor.close() } just Runs
             every { primaryBtree.search(null, ScanDirection.FORWARD, false) } returns cursor
@@ -1880,7 +1891,7 @@ class TableTest :
         given("updateWhere whose assign leaves a NOT NULL column null") {
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
             every { cursor.step() } returnsMany ((1L..2L).map { primaryEntry(it) } + null)
             every { cursor.close() } just Runs
             every { primaryBtree.search(null, ScanDirection.FORWARD, false) } returns cursor
@@ -1903,7 +1914,7 @@ class TableTest :
         given("updateWhere whose assign violates a rule only for the last collected row") {
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
             val ids = 1L..3L
             every { cursor.step() } returnsMany (ids.map { primaryEntry(it) } + null)
             every { cursor.close() } just Runs
@@ -1955,7 +1966,7 @@ class TableTest :
         given("a unique secondary index that already holds the email an update would move to") {
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
-            val table = Table(
+            val table = testTable(
                 rowSchema,
                 primaryHandle(primaryBtree),
                 mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -1989,7 +2000,7 @@ class TableTest :
         given("a non-unique secondary index whose key changes on update") {
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
-            val table = Table(
+            val table = testTable(
                 rowSchema,
                 primaryHandle(primaryBtree),
                 mapOf("email_idx" to secondaryHandle(secondaryBtree, isUnique = false)),
@@ -2016,7 +2027,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(
+            val table = testTable(
                 rowSchema,
                 primaryHandle(primaryBtree),
                 mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -2057,7 +2068,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(
+            val table = testTable(
                 rowSchema,
                 primaryHandle(primaryBtree),
                 mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -2098,7 +2109,7 @@ class TableTest :
 
         given("updateWhere on an unknown index name") {
             val primaryBtree = mockk<BTree>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
 
             `when`("updating") {
                 then("UndefinedIndex is thrown before anything is written") {
@@ -2117,7 +2128,7 @@ class TableTest :
 
         given("a full scan with a negative LIMIT or OFFSET") {
             val primaryBtree = mockk<BTree>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
 
             `when`("limit is negative") {
                 then("NegativeLimit is thrown before any index is touched") {
@@ -2141,7 +2152,7 @@ class TableTest :
         given("a full scan with an explicit offset of 0") {
             val primaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
+            val table = testTable(rowSchema, primaryHandle(primaryBtree), emptyMap(), testReadLock)
             every { cursor.step() } returnsMany ((1L..5L).map { primaryEntry(it) } + null)
             every { cursor.close() } just Runs
             every { primaryBtree.search(null, ScanDirection.FORWARD, false) } returns cursor
@@ -2159,7 +2170,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(
+            val table = testTable(
                 rowSchema,
                 primaryHandle(primaryBtree),
                 mapOf("email_idx" to secondaryHandle(secondaryBtree)),
@@ -2219,7 +2230,7 @@ class TableTest :
             val primaryBtree = mockk<BTree>()
             val secondaryBtree = mockk<BTree>()
             val cursor = mockk<Cursor>()
-            val table = Table(
+            val table = testTable(
                 rowSchema,
                 primaryHandle(primaryBtree),
                 mapOf("email_idx" to secondaryHandle(secondaryBtree)),

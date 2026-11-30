@@ -52,7 +52,8 @@ class BTree(
     val targetTable: String,
     private val storageManager: StorageManager,
     private val indexConfig: IndexConfig,
-    private var rootPageId: Long,
+    // Volatile: one BTree per index is shared by every Table on it (#90), so other threads read the root changes.
+    @Volatile private var rootPageId: Long,
     private val onRootChanged: ((Long) -> Unit)? = null,
 ) {
     companion object {
