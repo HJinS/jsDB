@@ -149,47 +149,46 @@ class BTree(
      */
     fun delete(key: ByteArray) {
         val traceNode: Stack<Triple<Long, Int, PageLock>> = Stack<Triple<Long, Int, PageLock>>()
-        val lockManager = LockManager(LockMode.WRITE)
-        val (leafNodePageId, keyIdx, isExist) =
-            searchLeafNode(
-                key,
-                null,
-                traceNode,
-                lockManager,
-                BTreeOptMode.DELETE,
-            )
-        if (isExist) {
-            var isUnderflow = false
-            val leafLock = lockManager.last
-            if (leafNodePageId != leafLock.pageId) {
-                throw IndexException(
-                    ErrorCode.INVALID_TRACE_OBJECT,
-                    EngineErrorDetail(
-                        pageId = leafNodePageId,
-                        reason =
-                        "The provided trace object does not match the most recently pushed lock in the latch queue.",
-                    ),
+        LockManager(LockMode.WRITE).use { lockManager ->
+            val (leafNodePageId, keyIdx, isExist) =
+                searchLeafNode(
+                    key,
+                    null,
+                    traceNode,
+                    lockManager,
+                    BTreeOptMode.DELETE,
                 )
-            }
-            leafLock.asWriteView { buffer ->
-                val page = SlottedPage(indexConfig, leafNodePageId, buffer)
-                val node = Node.from(indexConfig, page)
-                node.deleteData(keyIdx)
-                isUnderflow = checkUnderflow(node, leafNodePageId)
-                // When the first key of a leaf is deleted, the ancestor separator that points
-                // to this subtree becomes stale. Propagate the new first key upward.
-                // (Underflow case: handleUnderflow may overwrite this with the correct value.)
-                if (keyIdx == 0 && node.keyCount > 0) {
-                    val newFirstKey = page.getData(0).first
-                    propagateSeparatorUpdate(traceNode, newFirstKey, lockManager)
+            if (isExist) {
+                var isUnderflow = false
+                val leafLock = lockManager.last
+                if (leafNodePageId != leafLock.pageId) {
+                    throw IndexException(
+                        ErrorCode.INVALID_TRACE_OBJECT,
+                        EngineErrorDetail(
+                            pageId = leafNodePageId,
+                            reason =
+                            "The provided trace object does not match the most recently pushed lock in the latch queue.",
+                        ),
+                    )
+                }
+                leafLock.asWriteView { buffer ->
+                    val page = SlottedPage(indexConfig, leafNodePageId, buffer)
+                    val node = Node.from(indexConfig, page)
+                    node.deleteData(keyIdx)
+                    isUnderflow = checkUnderflow(node, leafNodePageId)
+                    // When the first key of a leaf is deleted, the ancestor separator that points
+                    // to this subtree becomes stale. Propagate the new first key upward.
+                    // (Underflow case: handleUnderflow may overwrite this with the correct value.)
+                    if (keyIdx == 0 && node.keyCount > 0) {
+                        val newFirstKey = page.getData(0).first
+                        propagateSeparatorUpdate(traceNode, newFirstKey, lockManager)
+                    }
+                }
+                if (isUnderflow) {
+                    handleUnderflow(traceNode, lockManager)
                 }
             }
-            if (isUnderflow) {
-                handleUnderflow(traceNode, lockManager)
-            }
         }
-        traceNode.clear()
-        lockManager.close()
     }
 
     /**
@@ -206,77 +205,76 @@ class BTree(
      */
     fun update(key: ByteArray, newKey: ByteArray, newValue: ByteArray) {
         val traceNode: Stack<Triple<Long, Int, PageLock>> = Stack()
-        val lockManager = LockManager(LockMode.WRITE)
-        val (leafNodePageId, keyIdx, isExist) =
-            searchLeafNode(
-                key,
-                newValue,
-                traceNode,
-                lockManager,
-                BTreeOptMode.UPDATE,
-            )
-        val isSameKey = key.contentEquals(newKey)
-        var searchAnotherPage = false
-        var isUnderflow = false
-        if (isExist) {
-            val leafLock = lockManager.last
-            if (leafNodePageId != leafLock.pageId) {
-                throw IndexException(
-                    ErrorCode.INVALID_TRACE_OBJECT,
-                    EngineErrorDetail(
-                        pageId = leafNodePageId,
-                        reason =
-                        "The provided trace object does not match the most recently pushed lock in the latch queue.",
-                    ),
+        LockManager(LockMode.WRITE).use { lockManager ->
+            val (leafNodePageId, keyIdx, isExist) =
+                searchLeafNode(
+                    key,
+                    newValue,
+                    traceNode,
+                    lockManager,
+                    BTreeOptMode.UPDATE,
                 )
-            }
-            // Both checkOverflowAndSplitFirst calls below can split, and a split can give up (#84). deleteData has
-            // removed the old entry by then, so re-running update would no longer find the key: finish the way a
-            // key move does instead (see searchAnotherPage below) - every lock is already released.
-            try {
-                leafLock.asWriteView { buffer ->
-                    val page = SlottedPage(indexConfig, leafNodePageId, buffer)
-                    val node = Node.from(indexConfig, page)
-                    page.deleteData(keyIdx)
-                    if (isSameKey) {
-                        checkOverflowAndSplitFirst(node, page, newKey, newValue, lockManager, traceNode)
-                    } else {
-                        if (keyIdx == 0 && node.keyCount > 0) {
-                            val newFirstKey = page.getData(0).first
-                            propagateSeparatorUpdate(traceNode, newFirstKey, lockManager)
-                        }
-                        val insertSlot = node.search(newKey).first
-                        if (0 < insertSlot && insertSlot < node.keyCount - 1) {
-                            checkOverflowAndSplitFirst(
-                                node,
-                                page,
-                                newKey,
-                                newValue,
-                                lockManager,
-                                traceNode,
-                            )
+            val isSameKey = key.contentEquals(newKey)
+            var searchAnotherPage = false
+            var isUnderflow = false
+            if (isExist) {
+                val leafLock = lockManager.last
+                if (leafNodePageId != leafLock.pageId) {
+                    throw IndexException(
+                        ErrorCode.INVALID_TRACE_OBJECT,
+                        EngineErrorDetail(
+                            pageId = leafNodePageId,
+                            reason =
+                            "The provided trace object does not match the most recently pushed lock in the latch queue.",
+                        ),
+                    )
+                }
+                // Both checkOverflowAndSplitFirst calls below can split, and a split can give up (#84). deleteData has
+                // removed the old entry by then, so re-running update would no longer find the key: finish the way a
+                // key move does instead (see searchAnotherPage below) - every lock is already released.
+                try {
+                    leafLock.asWriteView { buffer ->
+                        val page = SlottedPage(indexConfig, leafNodePageId, buffer)
+                        val node = Node.from(indexConfig, page)
+                        page.deleteData(keyIdx)
+                        if (isSameKey) {
+                            checkOverflowAndSplitFirst(node, page, newKey, newValue, lockManager, traceNode)
                         } else {
-                            isUnderflow = checkUnderflow(node, leafNodePageId)
-                            searchAnotherPage = true
+                            if (keyIdx == 0 && node.keyCount > 0) {
+                                val newFirstKey = page.getData(0).first
+                                propagateSeparatorUpdate(traceNode, newFirstKey, lockManager)
+                            }
+                            val insertSlot = node.search(newKey).first
+                            if (0 < insertSlot && insertSlot < node.keyCount - 1) {
+                                checkOverflowAndSplitFirst(
+                                    node,
+                                    page,
+                                    newKey,
+                                    newValue,
+                                    lockManager,
+                                    traceNode,
+                                )
+                            } else {
+                                isUnderflow = checkUnderflow(node, leafNodePageId)
+                                searchAnotherPage = true
+                            }
                         }
                     }
+                } catch (busy: SiblingBusyException) {
+                    traceNode.clear()
+                    waitUntilFree(busy.pageId)
+                    insert(newKey, newValue)
+                    return
                 }
-            } catch (busy: SiblingBusyException) {
-                traceNode.clear()
-                waitUntilFree(busy.pageId)
-                insert(newKey, newValue)
-                return
-            }
-            if (searchAnotherPage) {
-                if (isUnderflow) handleUnderflow(traceNode, lockManager)
-                traceNode.clear()
-                lockManager.close()
-                insert(newKey, newValue)
-                return
+                if (searchAnotherPage) {
+                    if (isUnderflow) handleUnderflow(traceNode, lockManager)
+                    traceNode.clear()
+                    lockManager.close()
+                    insert(newKey, newValue)
+                    return
+                }
             }
         }
-        traceNode.clear()
-        lockManager.close()
     }
 
     /**
@@ -499,10 +497,11 @@ class BTree(
                     refetchedLock
                 }
             var isDone = false
-            // No sibling could be used (busy, #84): nothing changed in the parent, so stop here and leave this node
-            // underflowed - still a valid tree, and the next delete that lands here tries again.
+            // No sibling could be used - busy (#84) or too big to merge with (#89): nothing changed in the parent, so
+            // stop here and leave this node underflowed - still a valid tree, and the next delete that lands here
+            // tries again.
             var gaveUp = false
-            var skippedBusySibling = false
+            var skippedSibling = false
 
             currentLock.asWriteView { currentBuffer ->
                 val currentPage = SlottedPage(indexConfig, currentPageId, currentBuffer)
@@ -525,7 +524,7 @@ class BTree(
                             if (siblingId != null && !isDone) {
                                 // Never wait for a sibling while holding this node (#84): a busy one is one we don't have.
                                 val siblingLock = storageManager.tryFetchPage(siblingId, lockManager.lockMode) ?: run {
-                                    skippedBusySibling = true
+                                    skippedSibling = true
                                     continue
                                 }
                                 lockManager.push(siblingLock)
@@ -557,24 +556,27 @@ class BTree(
                                             )
                                         val siblingNode = Node.from(indexConfig, siblingPage)
                                         // A leaf merge deletes the right one of the pair, and the leaf after it has to
-                                        // point back at the survivor (#78). Taken before merge() changes anything, so a
-                                        // busy one (#84) just means trying the other sibling instead.
+                                        // point back at the survivor (#78). Taken before merge() changes anything.
                                         val newRightPageId =
                                             if (siblingNode.pageId == rightSiblingPageId) {
                                                 siblingPage.rightSiblingPageId
                                             } else {
                                                 currentNode.page.rightSiblingPageId
                                             }
+                                        val needsNewRight = siblingNode.isLeaf && newRightPageId != INVALID_PAGE_ID
+                                        val fits = currentNode.fitsInOnePageWith(siblingNode, parentNode, keyIdx)
                                         val newRightLock =
-                                            if (siblingNode.isLeaf && newRightPageId != INVALID_PAGE_ID) {
+                                            if (fits && needsNewRight) {
                                                 storageManager.tryFetchPage(newRightPageId, lockManager.lockMode)
-                                                    ?: run {
-                                                        skippedBusySibling = true
-                                                        continue@siblings
-                                                    }
                                             } else {
                                                 null
                                             }
+                                        // Too big for one page (#89), or the leaf after the pair is busy (#84): try
+                                        // the other sibling instead.
+                                        if (!fits || (needsNewRight && newRightLock == null)) {
+                                            skippedSibling = true
+                                            continue@siblings
+                                        }
                                         newRightLock?.let { lockManager.push(it) }
                                         val (leftPageId, rightPageId) =
                                             currentNode.merge(siblingNode, parentNode, keyIdx)
@@ -603,9 +605,9 @@ class BTree(
                                 }
                             }
                         }
-                        // Only a busy sibling stops here. With no sibling at all (the parent has a single child), the
-                        // parent is what needs rebalancing, so carry on up (#88).
-                        if (!isDone && !isMerged && skippedBusySibling) gaveUp = true
+                        // Only a sibling we couldn't use stops here. With no sibling at all (the parent has a single
+                        // child), the parent is what needs rebalancing, so carry on up (#88).
+                        if (!isDone && !isMerged && skippedSibling) gaveUp = true
                     }
                 }
             }
