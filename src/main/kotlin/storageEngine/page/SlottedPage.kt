@@ -64,7 +64,7 @@ import java.util.Arrays
  * |                        ↑                        |
  * +-------------------------------------------------+
  *
- * After insert.
+ * After insert
  * +-------------------------------------------------+
  * |                    Page Header                  |
  * |         [Record count: 3] freeSpaceEnd          |
@@ -123,6 +123,13 @@ open class SlottedPage(indexConfig: IndexConfig, pageId: Long = INVALID_PAGE_ID,
 
         data.put(insertLocation, value)
     }
+
+    /**
+     * Bytes the live records take in the data area, read off the slot lengths - so the holes [deleteData] leaves
+     * behind don't count, i.e. the size after a [compaction].
+     * */
+    val recordBytes: Int
+        get() = (0 until recordCount).sumOf { data.getShort(HEADER_SIZE + it * SLOT_SIZE + 2).toInt() }
 
     /**
      * Reads the record at [slotId]
@@ -428,18 +435,18 @@ open class SlottedPage(indexConfig: IndexConfig, pageId: Long = INVALID_PAGE_ID,
         data.putShort(PageHeaderOffset.FREE_SPACE_END.offset, (writePointer - 1).toShort())
     }
 
-    /**
-     * Total bytes an ([key], [value]) insert would need
-     * - encoded record bytes plus one slot entry.
-     * */
-    fun getRequiredSpace(key: ByteArray, value: ByteArray): Int {
-        val keyLengthEncoded = encodeVarInt(key.size)
-        val valueLengthEncoded = encodeVarInt(value.size)
-        return keyLengthEncoded.size + key.size + valueLengthEncoded.size + value.size + SLOT_SIZE
-    }
-
     companion object {
         internal const val HEADER_SIZE = 56
         internal const val SLOT_SIZE: Short = 4
+
+        /**
+         * Total bytes an ([key], [value]) insert would need
+         * - encoded record bytes plus one slot entry.
+         * */
+        fun getRequiredSpace(key: ByteArray, value: ByteArray): Int {
+            val keyLengthEncoded = encodeVarInt(key.size)
+            val valueLengthEncoded = encodeVarInt(value.size)
+            return keyLengthEncoded.size + key.size + valueLengthEncoded.size + value.size + SLOT_SIZE
+        }
     }
 }

@@ -204,5 +204,23 @@ abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
     }
 
     fun wouldOverflow(key: ByteArray, value: ByteArray) =
-        page.freeSpace < page.getRequiredSpace(key, value) || keyCount >= indexConfig.maxKeys
+        page.freeSpace < SlottedPage.getRequiredSpace(key, value) || keyCount >= indexConfig.maxKeys
+
+    /**
+     * Whether [merge] with [sibling] fits in one page (#89). Underflow and merge go by key count, but a few big
+     * records can still need more than a page. An internal merge also pulls the parent's separator down, paired with
+     * the right node's leftmost child (moved out of the page header into a slot).
+     * */
+    fun fitsInOnePageWith(sibling: Node, parentNode: InternalNode, keyIdx: Int): Boolean {
+        val records = page.recordBytes + sibling.page.recordBytes
+        val slots = SlottedPage.SLOT_SIZE * (page.recordCount + sibling.page.recordCount)
+        val pulledDown = if (isLeaf) {
+            0
+        } else {
+            val (separationKeyIdx, _, _) = orderNode(sibling, parentNode, keyIdx)
+            val separationKey = parentNode.page.getData(separationKeyIdx).first
+            SlottedPage.getRequiredSpace(separationKey, ByteArray(Long.SIZE_BYTES))
+        }
+        return SlottedPage.HEADER_SIZE + records + slots + pulledDown <= indexConfig.pageSize
+    }
 }
