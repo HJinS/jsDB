@@ -1,0 +1,115 @@
+package index.btree
+
+import config.SimpleConfig
+import config.StorageConfig
+import helper.serializer.RowDataSerializerHelper
+import index.serializer.MultiColumnKeySerializer
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.matchers.shouldBe
+import kotlinx.serialization.serializer
+import schema.ColumnType
+import schema.IndexColumn
+import schema.IndexKeySchema
+import storageEngine.BufferPoolManager
+import storageEngine.DiskManager
+import storageEngine.FreeSpaceManager
+import storageEngine.MetaPageManager
+import storageEngine.StorageManager
+import storageEngine.lru.FrameNodePolicy
+import util.INVALID_PAGE_ID
+import java.io.File
+import kotlin.random.Random
+import kotlin.uuid.Uuid
+
+/** Where key-moving updates send a key: past every key the tree started with. */
+private const val MOVED_OFFSET = 100_000
+
+/**
+ * #96: whether a node splits, or lends a record, is decided by key count (`maxKeys`), but what fits in a page is
+ * bytes. With big values or big keys the two disagree, and the step that moves a record throws PAGE_FULL halfway:
+ * - a redistribute took a record out of the sibling, then failed to put it in this node - the key was gone;
+ *
+ * Every case here runs single-threaded and only checks that nothing throws and every key is still there, in order.
+ */
+class BTreeByteCapacityTest :
+    BehaviorSpec({
+        timeout = 5 * 60 * 1000L
+
+        val files = mutableListOf<File>()
+        afterSpec { files.forEach { it.delete() } }
+
+        val seeds = 1..20
+
+        fun newTree(keyType: ColumnType): TypedBTree<PaddedRef> {
+            val config =
+                SimpleConfig(StorageConfig(dbPath = "test-btree-byte-capacity-${Uuid.random()}.db", poolSize = 256))
+            files += File(config.storageConfig.dbPath)
+            val disk = DiskManager(config.storageConfig, config.indexConfig)
+            val pool =
+                BufferPoolManager(
+                    disk,
+                    FrameNodePolicy(config.storageConfig.midPointLruConfig),
+                    config.indexConfig,
+                    256,
+                )
+            MetaPageManager(pool).initialize()
+            val storage = StorageManager(FreeSpaceManager(pool), pool, config.indexConfig)
+            return TypedBTree(
+                BTree("test", "test table", storage, config.indexConfig, INVALID_PAGE_ID),
+                MultiColumnKeySerializer(IndexKeySchema(listOf(IndexColumn("v", keyType, false)))),
+                RowDataSerializerHelper(serializer<PaddedRef>()),
+            )
+        }
+
+        fun TypedBTree<PaddedRef>.walk(direction: ScanDirection): List<Any?> =
+            scan(null, direction, false).map { it.first.single() }
+
+        /** Both walks return exactly [expected], in order: no record was lost or left behind halfway. */
+        fun TypedBTree<PaddedRef>.shouldHoldExactly(expected: List<Any>) {
+            withClue("forward walk") { walk(ScanDirection.FORWARD) shouldBe expected }
+            withClue("backward walk") { walk(ScanDirection.BACKWARD) shouldBe expected.reversed() }
+        }
+
+        given("leaves of values from 0 to 200 bytes") {
+            `when`("most of them are deleted in random order") {
+                then("every redistribute fits or is skipped, and the rest are all still there") {
+                    for (seed in seeds) {
+                        withClue("seed $seed") {
+                            val tree = newTree(ColumnType.INT)
+                            val random = Random(seed)
+                            (0 until 4000).forEach {
+                                tree.insert(listOf(it), PaddedRef(it, "z".repeat(random.nextInt(0, 200))))
+                            }
+                            val deleted = (0 until 4000).shuffled(random).take(3800).toSet()
+                            deleted.forEach { tree.delete(listOf(it)) }
+                            tree.shouldHoldExactly((0 until 4000).filterNot { it in deleted })
+                        }
+                    }
+                }
+            }
+
+            // An update that changes the key deletes it from its leaf and inserts it elsewhere: the delete half
+            // rebalances just like a delete.
+            `when`("most keys are moved past all the others, onto values of random sizes, in random order") {
+                then("every key ends up where it belongs") {
+                    for (seed in seeds) {
+                        withClue("seed $seed") {
+                            val tree = newTree(ColumnType.INT)
+                            val random = Random(seed)
+                            (0 until 4000).forEach {
+                                tree.insert(listOf(it), PaddedRef(it, "z".repeat(random.nextInt(0, 200))))
+                            }
+                            val moved = (0 until 4000).shuffled(random).take(3800).toSet()
+                            moved.forEach { v ->
+                                val to = v + MOVED_OFFSET
+                                tree.update(listOf(v), listOf(to), PaddedRef(to, "x".repeat(random.nextInt(0, 200))))
+                            }
+                            val stayed = (0 until 4000).filterNot { it in moved }
+                            tree.shouldHoldExactly(stayed + moved.sorted().map { it + MOVED_OFFSET })
+                        }
+                    }
+                }
+            }
+        }
+    })

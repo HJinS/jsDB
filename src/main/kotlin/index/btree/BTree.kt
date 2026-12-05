@@ -504,7 +504,11 @@ class BTree(
                                 siblingLock.asWriteView { siblingBuffer ->
                                     val siblingPage = SlottedPage(indexConfig, siblingId, siblingBuffer)
                                     val siblingNode = Node.from(indexConfig, siblingPage)
-                                    if (siblingNode.hasSurplusKey) {
+                                    // Borrowing goes by key count, but has to fit by bytes too (#96). One that doesn't
+                                    // is left for the merge loop below, which skips it as well if it's too big.
+                                    if (siblingNode.hasSurplusKey &&
+                                        currentNode.canBorrowFrom(siblingNode, parentNode, keyIdx)
+                                    ) {
                                         currentNode.redistribute(siblingNode, parentNode, keyIdx)
                                         isDone = true
                                     }
@@ -536,16 +540,20 @@ class BTree(
                                                 currentNode.page.rightSiblingPageId
                                             }
                                         val needsNewRight = siblingNode.isLeaf && newRightPageId != INVALID_PAGE_ID
-                                        val fits = currentNode.fitsInOnePageWith(siblingNode, parentNode, keyIdx)
+                                        // A sibling with keys to spare used to be borrowed from, never merged. Now
+                                        // it gets here when borrowing didn't fit by bytes (#96) - merging with it
+                                        // would go over maxKeys, so it's no candidate either.
+                                        val canMerge = !siblingNode.hasSurplusKey &&
+                                            currentNode.fitsInOnePageWith(siblingNode, parentNode, keyIdx)
                                         val newRightLock =
-                                            if (fits && needsNewRight) {
+                                            if (canMerge && needsNewRight) {
                                                 storageManager.tryFetchPage(newRightPageId, lockManager.lockMode)
                                             } else {
                                                 null
                                             }
-                                        // Too big for one page (#89), or the leaf after the pair is busy (#84): try
-                                        // the other sibling instead.
-                                        if (!fits || (needsNewRight && newRightLock == null)) {
+                                        // Too many keys (#96) or too big for one page (#89), or the leaf after the
+                                        // pair is busy (#84): try the other sibling instead.
+                                        if (!canMerge || (needsNewRight && newRightLock == null)) {
                                             skippedSibling = true
                                             continue@siblings
                                         }
@@ -639,6 +647,8 @@ class BTree(
 
                 // InternalNode: only split if it actually overflowed after receiving the promotion
                 // key
+                // TODO(#96-b): by then it's too late - the insertAt below already threw PAGE_FULL if the promoted key
+                //  didn't fit by bytes. Decide on the split *before* inserting into it.
                 if (node is InternalNode && !node.isOverflow) {
                     continueLoop = false
                     return@asWriteView
@@ -740,6 +750,8 @@ class BTree(
                     rootPageLock.asWriteView { rootBuffer ->
                         val parentPage = SlottedPage(indexConfig, parentPageId, rootBuffer)
                         val parentNode = Node.from(indexConfig, parentPage) as InternalNode
+                        // TODO(#96-b): inserts first, checks (by count) on the next round. A big promoted key throws
+                        //  PAGE_FULL here, after this node has already been split.
                         parentNode.insertAt(
                             currentSlotIdx,
                             nodeSplitData.promotionKey,

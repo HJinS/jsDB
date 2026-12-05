@@ -13,6 +13,9 @@ import kotlin.math.floor
 abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
 
     companion object {
+        /** An internal node's value: the child's page id. */
+        private const val CHILD_POINTER_BYTES = Long.SIZE_BYTES
+
         fun from(indexConfig: IndexConfig, page: SlottedPage): Node = when (page.type) {
             PageType.LEAF_NODE -> LeafNode(indexConfig, page)
 
@@ -160,6 +163,14 @@ abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
         }
 
     /**
+     * Whether [redistribute] from [sibling] fits (#96) - checked *before* anything moves, like [fitsInOnePageWith].
+     * Underflow goes by key count, but the one record this node takes in, or the parent's new separator, can still be
+     * too big for the room left. [redistribute] used to delete from the sibling first and then throw PAGE_FULL, losing
+     * the record.
+     * */
+    abstract fun canBorrowFrom(sibling: Node, parentNode: InternalNode, keyIdx: Int): Boolean
+
+    /**
      * Whether it's safe, for latch crabbing, to release the ancestor locks/pins already held once
      * the descent has reached this node for the given [optMode] — i.e. whether the actual
      * operation at this node is guaranteed not to trigger a split/merge that propagates upward.
@@ -183,6 +194,8 @@ abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
                     ),
                 )
             }
+            // TODO(#96-c): for an internal node, key/value here are the leaf's - but what an internal node would take
+            //  in is (promoted key, 8-byte page id). Needs a bound on key size first.
             keyCount < indexConfig.maxKeys && !wouldOverflow(key, value)
         }
 
@@ -212,15 +225,29 @@ abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
      * the right node's leftmost child (moved out of the page header into a slot).
      * */
     fun fitsInOnePageWith(sibling: Node, parentNode: InternalNode, keyIdx: Int): Boolean {
-        val records = page.recordBytes + sibling.page.recordBytes
-        val slots = SlottedPage.SLOT_SIZE * (page.recordCount + sibling.page.recordCount)
+        val siblingRecords = sibling.page.recordBytes + SlottedPage.SLOT_SIZE * sibling.page.recordCount
         val pulledDown = if (isLeaf) {
             0
         } else {
             val (separationKeyIdx, _, _) = orderNode(sibling, parentNode, keyIdx)
-            val separationKey = parentNode.page.getData(separationKeyIdx).first
-            SlottedPage.getRequiredSpace(separationKey, ByteArray(Long.SIZE_BYTES))
+            childEntrySpace(parentNode.page.getData(separationKeyIdx).first)
         }
-        return SlottedPage.HEADER_SIZE + records + slots + pulledDown <= indexConfig.pageSize
+        return hasRoomFor(siblingRecords + pulledDown)
+    }
+
+    /** Bytes an internal-node entry takes in a page: [key] paired with a child page id, plus its slot. */
+    protected fun childEntrySpace(key: ByteArray): Int =
+        SlottedPage.getRequiredSpace(key, ByteArray(CHILD_POINTER_BYTES))
+
+    /** Whether [bytes] more fit in this page - holes left by deletes included, as an insert compacts first. */
+    protected fun hasRoomFor(bytes: Int): Boolean = bytes <= page.freeSpaceAfterCompaction
+
+    /**
+     * Whether [parentNode] still fits once its separator at [slotId] is replaced by [newSeparator]. The old one is
+     * deleted first ([InternalNode.updateKey]), so only the difference in length has to fit.
+     * */
+    protected fun separatorFits(parentNode: InternalNode, slotId: Int, newSeparator: ByteArray): Boolean {
+        val growth = childEntrySpace(newSeparator) - childEntrySpace(parentNode.page.getData(slotId).first)
+        return growth <= parentNode.page.freeSpaceAfterCompaction
     }
 }

@@ -160,4 +160,21 @@ class InternalNode(
             return leftNode.pageId to rightNode.pageId
         }
     }
+
+    /**
+     * An internal node rotates through the parent: the separator between the two comes down into this node (paired
+     * with a child page id), and the sibling's nearest key - its first from the right, its last from the left - goes
+     * up in its place.
+     *
+     * @see Node.canBorrowFrom
+     * */
+    override fun canBorrowFrom(sibling: Node, parentNode: InternalNode, keyIdx: Int): Boolean {
+        val (separatorIdx, newSeparator) = if (isLeft(sibling.pageId, parentNode, keyIdx)) {
+            keyIdx to sibling.page.getData(0).first
+        } else {
+            keyIdx - 1 to sibling.page.getData(sibling.keyCount - 1).first
+        }
+        val pulledDown = parentNode.page.getData(separatorIdx).first
+        return hasRoomFor(childEntrySpace(pulledDown)) && separatorFits(parentNode, separatorIdx, newSeparator)
+    }
 }

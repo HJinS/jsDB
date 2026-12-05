@@ -148,6 +148,25 @@ class LeafNode(indexConfig: IndexConfig, page: SlottedPage) : Node(indexConfig, 
     }
 
     /**
+     * A leaf takes in the sibling's own record. From the right: its first record, and the parent's separator becomes
+     * the sibling's second key (its first once the record has moved). From the left: its last record, which also
+     * becomes the separator, as this leaf's new first key.
+     *
+     * @see Node.canBorrowFrom
+     * */
+    override fun canBorrowFrom(sibling: Node, parentNode: InternalNode, keyIdx: Int): Boolean {
+        val fromRight = isLeft(sibling.pageId, parentNode, keyIdx)
+        val (borrowedKey, borrowedValue) = sibling.page.getData(if (fromRight) 0 else sibling.keyCount - 1)
+        val (separatorIdx, newSeparator) = if (fromRight) {
+            keyIdx to sibling.page.getData(1).first
+        } else {
+            keyIdx - 1 to borrowedKey
+        }
+        return hasRoomFor(SlottedPage.getRequiredSpace(borrowedKey, borrowedValue)) &&
+            separatorFits(parentNode, separatorIdx, newSeparator)
+    }
+
+    /**
      * Points [rightNode]'s left link back at this leaf. After a merge, [merge] has already set this leaf's right link
      * to [rightNode]; the caller has to fetch [rightNode] to finish the other direction, since it's a third page.
      */
