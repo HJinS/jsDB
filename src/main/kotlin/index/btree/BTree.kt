@@ -18,6 +18,7 @@ import util.ErrorCode
 import util.INVALID_PAGE_ID
 import util.LockMode
 import util.PageType
+import util.requireOrThrow
 import java.util.Arrays
 import java.util.EmptyStackException
 import java.util.Stack
@@ -40,8 +41,9 @@ val logger = KotlinLogging.logger {}
  * @property storageManager Provides the page fetch/allocate/delete operations this tree's nodes are
  *   built on.
  * @property indexConfig Index/page sizing configuration (e.g. `maxKeys`, `pageSize`).
- * @property rootPageId Page id of the current root node, or [INVALID_PAGE_ID] for an empty tree.
- *   Mutated in place as splits/root-shrinks change the root; see [changeRootPageId].
+ * @property rootPageId Page id of the current root node, or [INVALID_PAGE_ID] for a tree that has no pages yet (or
+ *   was dropped). Only a root split changes it: deletes never shrink the tree, so a tree emptied by deletes keeps an
+ *   empty leaf as its root (#99). See [changeRootPageId].
  * @property onRootChanged Callback invoked whenever [rootPageId] changes, so the owner (typically
  *   `CatalogManager`) can persist the new root id.
  * @constructor Wraps an existing (possibly empty) tree rooted at [rootPageId]; does not create any
@@ -176,13 +178,9 @@ class BTree(
                     val node = Node.from(indexConfig, page)
                     node.deleteData(keyIdx)
                     isUnderflow = checkUnderflow(node, leafNodePageId)
-                    // When the first key of a leaf is deleted, the ancestor separator that points
-                    // to this subtree becomes stale. Propagate the new first key upward.
-                    // (Underflow case: handleUnderflow may overwrite this with the correct value.)
-                    if (keyIdx == 0 && node.keyCount > 0) {
-                        val newFirstKey = page.getData(0).first
-                        propagateSeparatorUpdate(traceNode, newFirstKey, lockManager)
-                    }
+                    // No separator update when the first key goes: searching only needs left < separator <= right,
+                    // so a stale separator still routes correctly - and updating it meant waiting for an ancestor
+                    // from below (#94). See history/bugs/BUG-027 and #99.
                 }
                 if (isUnderflow) {
                     handleUnderflow(traceNode, lockManager)
@@ -240,10 +238,7 @@ class BTree(
                         if (isSameKey) {
                             checkOverflowAndSplitFirst(node, page, newKey, newValue, lockManager, traceNode)
                         } else {
-                            if (keyIdx == 0 && node.keyCount > 0) {
-                                val newFirstKey = page.getData(0).first
-                                propagateSeparatorUpdate(traceNode, newFirstKey, lockManager)
-                            }
+                            // No separator update when the first key goes - see delete.
                             val insertSlot = node.search(newKey).first
                             if (0 < insertSlot && insertSlot < node.keyCount - 1) {
                                 checkOverflowAndSplitFirst(
@@ -420,42 +415,9 @@ class BTree(
         }
     }
 
+    /** A root leaf is never rebalanced: it has no siblings, and the root page is never freed - even when empty (#99). */
     private fun checkUnderflow(node: Node, leafNodePageId: Long): Boolean =
-        node.isUnderflow && (leafNodePageId != rootPageId || node.keyCount == 0)
-
-    /**
-     * After deleting the first key of a leaf (no underflow), walk up the traceNode stack and update
-     * the first ancestor separator that points to the leaf's subtree as a non-leftmost child. This
-     * keeps the strict B+tree separator invariant: `sep.at(i) == leftmostLeafFirstKey(child[i+1])`
-     */
-    private fun propagateSeparatorUpdate(
-        traceNode: Stack<Triple<Long, Int, PageLock>>,
-        newFirstKey: ByteArray,
-        lockManager: LockManager,
-    ) {
-        val stackList = traceNode.toList()
-        for (i in stackList.size - 1 downTo 1) {
-            val childIdx = stackList[i].second
-            if (childIdx > 0) {
-                val parentTrace = stackList[i - 1]
-                val lock =
-                    if (parentTrace.third.isWriteLocked) {
-                        parentTrace.third
-                    } else {
-                        val refetchedLock =
-                            storageManager.fetchPage(parentTrace.first, LockMode.WRITE)
-                        lockManager.push(refetchedLock)
-                        refetchedLock
-                    }
-                lock.asWriteView { parentBuffer ->
-                    val parentPage = SlottedPage(indexConfig, parentTrace.first, parentBuffer)
-                    val parentNode = Node.from(indexConfig, parentPage) as InternalNode
-                    parentNode.updateKey(childIdx - 1, newFirstKey)
-                }
-                return
-            }
-        }
-    }
+        node.isUnderflow && leafNodePageId != rootPageId
 
     /**
      * Handle underflow by following steps.
@@ -472,7 +434,16 @@ class BTree(
      * @see InternalNode.merge
      *     - The right node will be merged into the left node.
      *
-     * Should rebalance continuously to the root node.
+     * A merge takes a key out of the parent, so rebalancing carries on up for as long as the node it reaches has
+     * underflowed, and stops at the first one that hasn't - before touching that node's parent.
+     *
+     * The parent of an underflowed node is always still write-locked from the descent, so it is never fetched again
+     * (#99): the descent only releases ancestors above a node with keys to spare, and such a node can't underflow
+     * from losing one key. Fetching it again would mean waiting for a page above the ones held - against the
+     * top-down order every other thread latches in (#94). A parent that isn't held is a bug, and throws.
+     *
+     * The root takes no part: it has no siblings, and its page is never freed, even with no keys left (one child) -
+     * any thread may already be waiting on it (#99). So the tree never gets shorter.
      *
      * Siblings (and a merged leaf's new right neighbour) are only tried, never waited for (#84): a busy one is
      * treated as absent. If no sibling can be used, rebalancing stops at this level and the node stays underflowed.
@@ -484,18 +455,9 @@ class BTree(
         var keyIdx: Int = currentTrace.second
         var currentLock: PageLock = currentTrace.third
         var isRoot: Boolean = traceNode.isEmpty()
-        var isUnderflow = true
 
-        while (!isRoot && isUnderflow) {
+        outerWhile@ while (!isRoot) {
             val nextTrace = traceNode.peek()
-            val parentLock =
-                if (nextTrace.third.isWriteLocked) {
-                    nextTrace.third
-                } else {
-                    val refetchedLock = storageManager.fetchPage(nextTrace.first, LockMode.WRITE)
-                    lockManager.push(refetchedLock)
-                    refetchedLock
-                }
             var isDone = false
             // No sibling could be used - busy (#84) or too big to merge with (#89): nothing changed in the parent, so
             // stop here and leave this node underflowed - still a valid tree, and the next delete that lands here
@@ -506,9 +468,19 @@ class BTree(
             currentLock.asWriteView { currentBuffer ->
                 val currentPage = SlottedPage(indexConfig, currentPageId, currentBuffer)
                 val currentNode = Node.from(indexConfig, currentPage)
-                isUnderflow = currentNode.isUnderflow
+                val isUnderflow = currentNode.isUnderflow
 
                 if (isUnderflow) {
+                    val parentLock = nextTrace.third
+                    requireOrThrow(parentLock.isWriteLocked) {
+                        IndexException(
+                            ErrorCode.INVALID_TRACE_OBJECT,
+                            EngineErrorDetail(
+                                pageId = nextTrace.first,
+                                reason = "An underflowed node's parent must still be write-locked from the descent.",
+                            ),
+                        )
+                    }
                     parentLock.asWriteView { parentBuffer ->
                         val parentPage = SlottedPage(indexConfig, nextTrace.first, parentBuffer)
                         val parentNode = Node.from(indexConfig, parentPage) as InternalNode
@@ -609,6 +581,8 @@ class BTree(
                         // child), the parent is what needs rebalancing, so carry on up (#88).
                         if (!isDone && !isMerged && skippedSibling) gaveUp = true
                     }
+                } else {
+                    break@outerWhile
                 }
             }
             if (isDone || gaveUp) break
@@ -616,36 +590,7 @@ class BTree(
             currentPageId = currentTrace.first
             keyIdx = currentTrace.second
             isRoot = traceNode.isEmpty()
-            currentLock = parentLock
-        }
-
-        if (isRoot) {
-            var needChangeRoot = false
-            var newRootId: Long? = null
-            currentLock.asReadView { buffer ->
-                val page = SlottedPage(indexConfig, currentPageId, buffer)
-                val node = Node.from(indexConfig, page)
-                when {
-                    node is InternalNode && node.keyCount == 0 -> {
-                        newRootId = node.childPageId(0)
-                        needChangeRoot = true
-                    }
-
-                    node.isLeaf && node.keyCount == 0 -> {
-                        newRootId = INVALID_PAGE_ID
-                        needChangeRoot = true
-                    }
-                }
-            }
-            if (needChangeRoot && newRootId != null) {
-                changeRootPageId(newRootId)
-                lockManager.closeAndRemoveLock(currentLock)
-                storageManager.deletePage(currentPageId)
-                // NOTE: this used to be a TODO to persist the tree's metadata (rootPageId) to
-                // disk — already handled by changeRootPageId's onRootChanged callback, which
-                // catalog-registered indexes wire up to MetaPageManager/CatalogManager (see
-                // BUG-034 in history/bugs/).
-            }
+            currentLock = nextTrace.third
         }
     }
 
