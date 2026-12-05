@@ -91,10 +91,41 @@ class BTreeRebalanceLockOrderTest :
             withClue("backward walk") { walk(ScanDirection.BACKWARD) shouldBe expected.reversed() }
         }
 
-        /** The first key a forward scan starting at [bound] (inclusive) yields, or null if there's none. */
-        fun TypedBTree<PaddedRef>.firstKeyFrom(bound: Int): Int? {
-            val cursor = btree.search(keySerializer.serialize(listOf(bound)), ScanDirection.FORWARD, true)
+        /**
+         * The first key a scan seeking [bound] in [direction] yields, or null if there's none: the first key >= [bound]
+         * going forward, the last key < [bound] going backward ([database.Table] makes an inclusive upper bound of this
+         * with `serializeUpper`).
+         */
+        fun TypedBTree<PaddedRef>.firstKeySeeking(bound: Int, direction: ScanDirection): Int? {
+            val cursor = btree.search(keySerializer.serialize(listOf(bound)), direction, true)
             return cursor?.use { it.step()?.let { (key, _) -> keySerializer.deserialize(key).single() as Int } }
+        }
+
+        fun TypedBTree<PaddedRef>.firstKeyFrom(bound: Int): Int? = firstKeySeeking(bound, ScanDirection.FORWARD)
+
+        given("a tree of one or two levels") {
+            for (size in listOf(10, 200)) {
+                `when`("all $size keys are deleted, and then inserted again") {
+                    then("the root - a leaf left empty, or a node left with one empty child - stays, and works") {
+                        val (tree, roots, _) = newTree()
+                        (0 until size).forEach { tree.insert(listOf(it), PaddedRef(it)) }
+                        val rootsBefore = roots.toList()
+
+                        (0 until size).forEach { tree.delete(listOf(it)) }
+
+                        withClue("root page ids the tree has had - a delete must not add one") {
+                            roots.toList() shouldBe rootsBefore
+                        }
+                        tree.shouldHoldExactly(emptyList())
+                        tree.search(listOf(0)).shouldBeNull()
+                        tree.firstKeySeeking(size / 2, ScanDirection.FORWARD).shouldBeNull()
+                        tree.firstKeySeeking(size / 2, ScanDirection.BACKWARD).shouldBeNull()
+
+                        (0 until size).forEach { tree.insert(listOf(it), PaddedRef(it)) }
+                        tree.shouldHoldExactly((0 until size).toList())
+                    }
+                }
+            }
         }
 
         given("leaves that lose their first key") {
@@ -154,6 +185,25 @@ class BTreeRebalanceLockOrderTest :
                 }
             }
 
+            `when`("only a few keys are left, and scans seek every bound around them") {
+                then("each seek - through nodes that may have no keys left - starts at the right key, both ways") {
+                    val (tree, _, _) = newTree()
+                    (0 until threeLevels).forEach { tree.insert(listOf(it), PaddedRef(it)) }
+                    (0 until threeLevels).filter { it % 100 != 0 }.forEach { tree.delete(listOf(it)) }
+                    val kept = (0 until threeLevels step 100).toList()
+
+                    val wrong = (-5..threeLevels + 5).flatMap { bound ->
+                        val forward = tree.firstKeySeeking(bound, ScanDirection.FORWARD)
+                        val backward = tree.firstKeySeeking(bound, ScanDirection.BACKWARD)
+                        listOfNotNull(
+                            "forward from $bound got $forward".takeIf { forward != kept.firstOrNull { it >= bound } },
+                            "backward from $bound got $backward".takeIf { backward != kept.lastOrNull { it < bound } },
+                        )
+                    }
+                    withClue("seeks that started at the wrong key") { wrong.take(5).shouldBeEmpty() }
+                }
+            }
+
             `when`("every key is deleted, and then keys are inserted again") {
                 then("the emptied tree keeps its root page and works like any other") {
                     val (tree, roots, _) = newTree()
@@ -174,107 +224,129 @@ class BTreeRebalanceLockOrderTest :
             }
         }
 
-        given("a writer deleting a three-level tree down to a few keys while three threads keep looking keys up") {
-            val attempts = 5
-            val stallMillis = 3000L
-            val kept = (0 until threeLevels step 100).toList()
+        // Writers delete interleaved keys, so they keep landing on the same and neighbouring leaves: merges and
+        // redistributes from different writers meet. The readers look keys up, and one of them also walks the tree.
+        for (writerCount in listOf(1, 3)) {
+            given(
+                "$writerCount writer(s) deleting a three-level tree down to a few keys while three threads read it",
+            ) {
+                val attempts = 5
+                val stallMillis = 3000L
+                val kept = (0 until threeLevels step 100).toList()
 
-            fun List<StackTraceElement>.brief(count: Int): String = take(count).joinToString(" <- ") {
-                "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}"
-            }
-
-            /** Where each of [threads] is right now, engine frames only. */
-            fun whereAre(threads: List<Thread>): String = threads.joinToString("\n") { t ->
-                val frames = t.stackTrace.filter {
-                    it.className.startsWith("index.") || it.className.startsWith("storageEngine.")
+                fun List<StackTraceElement>.brief(count: Int): String = take(count).joinToString(" <- ") {
+                    "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}"
                 }
-                "${t.name} ${t.state} ${frames.brief(5)}"
-            }
 
-            /**
-             * Waits for [writer] to finish. Read latches have no owner, so the JVM can't see a deadlock here: returns
-             * true (stuck) once [progress] - a delete, or a batch of lookups - hasn't moved for [stallMillis].
-             */
-            fun stalls(writer: Thread, progress: AtomicLong): Boolean {
-                var lastProgress = -1L
-                var lastChange = System.currentTimeMillis()
-                var stuck = false
-                while (writer.isAlive && !stuck) {
-                    Thread.sleep(50)
-                    val now = progress.get()
-                    if (now != lastProgress) {
-                        lastProgress = now
-                        lastChange = System.currentTimeMillis()
+                /** Where each of [threads] is right now, engine frames only. */
+                fun whereAre(threads: List<Thread>): String = threads.joinToString("\n") { t ->
+                    val frames = t.stackTrace.filter {
+                        it.className.startsWith("index.") || it.className.startsWith("storageEngine.")
                     }
-                    stuck = System.currentTimeMillis() - lastChange > stallMillis
+                    "${t.name} ${t.state} ${frames.brief(5)}"
                 }
-                return stuck
-            }
 
-            /** Looks random keys up: a kept key must always be found, and no key may come back as another. */
-            fun TypedBTree<PaddedRef>.lookUpSome(wrongAnswers: MutableList<String>) = repeat(200) {
-                val k = ThreadLocalRandom.current().nextInt(threeLevels)
-                val found = search(listOf(k))
-                when {
-                    found == null && k % 100 == 0 -> wrongAnswers += "search($k) missed a kept key"
-                    found != null && found.id != k -> wrongAnswers += "search($k) got ${found.id}"
+                /**
+                 * Waits for [writers] to finish. Read latches have no owner, so the JVM can't see a deadlock here: returns
+                 * true (stuck) once [progress] - a delete, or a batch of reads - hasn't moved for [stallMillis].
+                 */
+                fun stalls(writers: List<Thread>, progress: AtomicLong): Boolean {
+                    var lastProgress = -1L
+                    var lastChange = System.currentTimeMillis()
+                    var stuck = false
+                    while (writers.any { it.isAlive } && !stuck) {
+                        Thread.sleep(50)
+                        val now = progress.get()
+                        if (now != lastProgress) {
+                            lastProgress = now
+                            lastChange = System.currentTimeMillis()
+                        }
+                        stuck = System.currentTimeMillis() - lastChange > stallMillis
+                    }
+                    return stuck
                 }
-            }
 
-            /**
-             * One attempt on a fresh tree. Stuck threads stay blocked forever, hence daemons and a file per attempt.
-             * Returns null if it finished, or where everybody was when it got stuck.
-             */
-            fun attempt(wrongAnswers: MutableList<String>): String? {
-                val (tree, _, disk) = newTree()
-                (0 until threeLevels).forEach { tree.insert(listOf(it), PaddedRef(it)) }
-
-                val progress = AtomicLong()
-                val stop = AtomicBoolean(false)
-                val failures = Collections.synchronizedList(mutableListOf<Throwable>())
-                fun worker(name: String, body: () -> Unit) = thread(isDaemon = true, name = name) {
-                    runCatching(body).onFailure { failures += it }
-                }
-                val writer = worker("writer") {
-                    (0 until threeLevels).filter { it % 100 != 0 }.forEach { v ->
-                        tree.delete(listOf(v))
-                        progress.incrementAndGet()
+                /** Looks random keys up: a kept key must always be found, and no key may come back as another. */
+                fun TypedBTree<PaddedRef>.lookUpSome(wrongAnswers: MutableList<String>) = repeat(200) {
+                    val k = ThreadLocalRandom.current().nextInt(threeLevels)
+                    val found = search(listOf(k))
+                    when {
+                        found == null && k % 100 == 0 -> wrongAnswers += "search($k) missed a kept key"
+                        found != null && found.id != k -> wrongAnswers += "search($k) got ${found.id}"
                     }
                 }
-                val readers = (1..3).map { i ->
-                    worker("reader-$i") {
-                        while (!stop.get()) {
-                            tree.lookUpSome(wrongAnswers)
-                            progress.incrementAndGet()
+
+                /** Walks the whole tree one way: every key in order, and every kept key there. */
+                fun TypedBTree<PaddedRef>.walkOnce(wrongAnswers: MutableList<String>) {
+                    val direction = if (ThreadLocalRandom.current().nextBoolean()) {
+                        ScanDirection.FORWARD
+                    } else {
+                        ScanDirection.BACKWARD
+                    }
+                    val keys = walk(direction).let { if (direction == ScanDirection.FORWARD) it else it.reversed() }
+                    keys.zipWithNext().firstOrNull { (a, b) -> a >= b }?.let { wrongAnswers += "$direction walk: $it" }
+                    if (!keys.containsAll(kept)) wrongAnswers += "$direction walk missed a kept key"
+                }
+
+                /**
+                 * One attempt on a fresh tree. Stuck threads stay blocked forever, hence daemons and a file per attempt.
+                 * Returns null if it finished, or where everybody was when it got stuck.
+                 */
+                fun attempt(wrongAnswers: MutableList<String>): String? {
+                    val (tree, _, disk) = newTree()
+                    (0 until threeLevels).forEach { tree.insert(listOf(it), PaddedRef(it)) }
+
+                    val progress = AtomicLong()
+                    val stop = AtomicBoolean(false)
+                    val failures = Collections.synchronizedList(mutableListOf<Throwable>())
+                    fun worker(name: String, body: () -> Unit) = thread(isDaemon = true, name = name) {
+                        runCatching(body).onFailure { failures += it }
+                    }
+                    val toDelete = (0 until threeLevels).filter { it % 100 != 0 }
+                    val writers = (0 until writerCount).map { w ->
+                        worker("writer-$w") {
+                            toDelete.filterIndexed { i, _ -> i % writerCount == w }.forEach { v ->
+                                tree.delete(listOf(v))
+                                progress.incrementAndGet()
+                            }
                         }
                     }
-                }
-
-                val stuck = stalls(writer, progress)
-                stop.set(true)
-                if (!stuck) readers.forEach { it.join(stallMillis) }
-                if (stuck || readers.any { it.isAlive }) return whereAre(listOf(writer) + readers)
-
-                // NOTE: a rare PAGE_IN_USE from the page a *merge* frees (not the root) is #95, not this issue.
-                withClue("exceptions thrown by the writer or a reader") {
-                    failures
-                        .map { t -> "$t @ " + t.stackTrace.filter { it.className.startsWith("index.") }.brief(3) }
-                        .shouldBeEmpty()
-                }
-                tree.shouldHoldExactly(kept)
-                disk.close()
-                return null
-            }
-
-            `when`("they run at the same time ($attempts attempts, each on a fresh tree)") {
-                then("nobody gets stuck or throws, and every lookup gets the right answer") {
-                    val wrongAnswers = Collections.synchronizedList(mutableListOf<String>())
-                    for (i in 1..attempts) {
-                        withClue("attempt $i got stuck - nothing happened for ${stallMillis}ms. Threads:") {
-                            attempt(wrongAnswers).shouldBeNull()
+                    val readers = (1..3).map { i ->
+                        worker("reader-$i") {
+                            while (!stop.get()) {
+                                tree.lookUpSome(wrongAnswers)
+                                if (i == 3) tree.walkOnce(wrongAnswers)
+                                progress.incrementAndGet()
+                            }
                         }
                     }
-                    withClue("lookups that got a wrong answer") { wrongAnswers.take(5).shouldBeEmpty() }
+
+                    val stuck = stalls(writers, progress)
+                    stop.set(true)
+                    if (!stuck) readers.forEach { it.join(stallMillis) }
+                    if (stuck || readers.any { it.isAlive }) return whereAre(writers + readers)
+
+                    // NOTE: a rare PAGE_IN_USE from the page a *merge* frees (not the root) is #95, not this issue.
+                    withClue("exceptions thrown by the writer or a reader") {
+                        failures
+                            .map { t -> "$t @ " + t.stackTrace.filter { it.className.startsWith("index.") }.brief(3) }
+                            .shouldBeEmpty()
+                    }
+                    tree.shouldHoldExactly(kept)
+                    disk.close()
+                    return null
+                }
+
+                `when`("they run at the same time ($attempts attempts, each on a fresh tree)") {
+                    then("$writerCount writer(s): nobody gets stuck or throws, and every read gets the right answer") {
+                        val wrongAnswers = Collections.synchronizedList(mutableListOf<String>())
+                        for (i in 1..attempts) {
+                            withClue("attempt $i got stuck - nothing happened for ${stallMillis}ms. Threads:") {
+                                attempt(wrongAnswers).shouldBeNull()
+                            }
+                        }
+                        withClue("lookups that got a wrong answer") { wrongAnswers.take(5).shouldBeEmpty() }
+                    }
                 }
             }
         }
