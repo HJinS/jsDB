@@ -105,6 +105,16 @@ class BTreeConcurrentScanTest :
             ) { v ->
                 update(listOf(v), listOf(v), PaddedRef(v, "x".repeat(150)))
             },
+            // #94: the key changes, so the entry is deleted from its leaf and inserted again. The delete half used to
+            // wait for an ancestor while holding the leaf - against the scanners coming down through that ancestor.
+            Writer(
+                "key-moving update",
+                (0 until n step 2).toList(),
+                (0 until n step 2).toList(),
+                (1 until n step 2).toList(),
+            ) { v ->
+                update(listOf(v), listOf(v + 1), PaddedRef(v + 1, "x".repeat(150)))
+            },
         )
 
         /**
