@@ -17,26 +17,41 @@
 
 학습용으로 시작한 프로젝트 이다 보니, 성능적인 우선순위보다는 난이도와, 기본 언리를 공부 할 수 있는지를 기준으로 결정하였다.
 
-[LockManager.kt](../../src/main/kotlin/index/btree/LockManager.kt), [BTree.kt](../../src/main/kotlin/index/btree/BTree.kt), [Node.kt:169-179](../../src/main/kotlin/index/btree/node/Node.kt)
+[LockManager.kt](../../src/main/kotlin/index/btree/LockManager.kt), [BTree.kt](../../src/main/kotlin/index/btree/BTree.kt) `searchLeafNode`, `releaseAboveParentIfSafe`, [LeafNode.kt](../../src/main/kotlin/index/btree/node/LeafNode.kt)·[InternalNode.kt](../../src/main/kotlin/index/btree/node/InternalNode.kt) `isSafeNode`
+
+#### 내부 노드는 한 단계 늦게, 자식을 읽은 뒤 판단한다 (#96-c)
+
+내부 노드가 split 때문에 받게 되는 것은 리프의 `(key, value)`가 아니라 **자식이 split되며 올려 보내는 `(승격 키, page id)`**다. 그래서 내부 노드가 안전한지는 그 아래 자식을 읽어야 알 수 있다. 처음에는 리프의 key로 판단했는데, 작은 키로 내려가면 큰 승격 키가 들어가지 않는 부모도 안전하다고 보고 그 위를 풀었고, split이 그 부모까지 올라가면 이미 풀린 조상에 써야 했다.
 
 ```kotlin
-// BTree.kt — searchLeafNode() 하향 탐색 루프 중
-val nextLock = storageManager.fetchPage(nextPageId, lockManager.lockMode)   // 1. 자식 먼저 lock(coupling)
-if (isSafeToUnlockAncestor) lockManager.releaseAncestor(currentLock)        // 2. 안전하면 조상 전부 해제
-lockManager.push(nextLock)
-```
-
-`Node.isSafeNode()`(`Node.kt:169`)가 연산 종류별로 "안전"을 정의한다.
-
-```kotlin
-// Node.kt:169-177
-fun isSafeNode(optMode: BTreeOptMode, key: ByteArray?=null, value: ByteArray?=null) = when(optMode){
-    BTreeOptMode.INSERT -> keyCount < indexConfig.maxKeys && !wouldOverflow(key, value)  // 꽉 안 참
-    BTreeOptMode.DELETE -> hasSurplusKey                                                 // 최소치 이상 여유
-    BTreeOptMode.UPDATE -> hasSurplusKey
-    BTreeOptMode.SELECT -> true                                                          // 읽기는 항상 안전
+// BTree.kt — searchLeafNode() 하향 탐색 루프
+is InternalNode -> {
+    releaseAboveParentIfSafe(currentNode, lockManager, operationMode) // 부모가 이 노드의 승격 키를 받을 수 있으면 부모 위를 해제
+    val nextLock = storageManager.fetchPage(nextPageId, lockManager.lockMode)
+    lockManager.push(nextLock)                                         // 자식은 잡은 채로 다음 회차에 판단
+}
+is LeafNode -> {
+    if (currentNode.isSafeNode(operationMode, key, value)) lockManager.releaseAncestor(currentLock) // 리프만으로 충분
+    else releaseAboveParentIfSafe(currentNode, lockManager, operationMode)
 }
 ```
+
+- 루트는 위에 잡은 부모가 없으므로 판단할 것이 없다. 루트는 루프 전에 잡아 둔다.
+- 부모 자신은 계속 쥔다. 지금 노드가 split되면 부모는 어차피 바뀌기 때문이다.
+- SELECT 경로(`search`, `traverse`, `findExtremeLeafPageId`)는 판단 없이 항상 조상을 푼다.
+
+연산 종류별 "안전"은 노드마다 다르게 정의된다.
+
+| 연산 | 리프 `isSafeNode(mode, key, value)` | 내부 노드 `isSafeNode(mode) { 자식의 promotionKey }` |
+|---|---|---|
+| INSERT | `(key, value)`가 split 없이 들어감 | 자식의 승격 키가 들어감(`canTakeDownlink`), 또는 자식이 너무 작아 split할 수 없음(null) |
+| DELETE | 키가 남음(`hasSurplusKey`) | 키가 남음 |
+| UPDATE | 둘 다(제자리 교체인지 delete+insert인지 아직 모름) | 둘 다 |
+| SELECT | 항상 | 항상 |
+
+- `Node.promotionKey`는 지금 split하면 부모로 올라갈 키다. split이 실제로 고르는 지점(`promotionKeyIdx`)으로 계산하므로 판단과 split이 어긋나지 않는다.
+- `InternalNode.canTakeDownlink`는 split이 승격 키를 부모에 넣기 직전의 확인(#96-b)과 같은 함수다. 둘의 기준이 다르면, 내려갈 때 풀어 버린 부모를 split이 바꿔야 하는 일이 다시 생긴다.
+- 승격 키를 찾으려면 자식의 레코드를 훑어야 하므로, 람다로 넘겨 INSERT와 UPDATE(키가 남을 때)에서만 계산한다.
 
 `LockManager.releaseAncestor()`(`LockManager.kt`)는 지금 쥔 락 큐에서 **가장 최근 것만 남기고 그 앞의 조상들을 순서대로(FIFO) `close()`**한다
 
@@ -79,7 +94,7 @@ Lehman-Yao(PostgreSQL)처럼 Cursor 쪽에서 해결하지 않은 이유: 그 �
 |                   | InnoDB                                   | PostgreSQL                             | SQLite                           | jsDB                                |
 | ----------------- | ---------------------------------------- | -------------------------------------- | -------------------------------- | ----------------------------------- |
 | 전략              | 2-모드(낙관/비관) 배치 해제              | coupling 회피(right-link로 사후 복구)  | **불필요**(단일 스레드만 순회)   | 레벨마다 `isSafeNode()` 실시간 판단 |
-| 안전성 판단 시점  | 연산 시작 전 미리(모드 선택)             | 판단 자체가 없음(detect-and-recover)   | 해당 없음                        | 매 레벨, 자식 도착 직후             |
+| 안전성 판단 시점  | 연산 시작 전 미리(모드 선택)             | 판단 자체가 없음(detect-and-recover)   | 해당 없음                        | 매 레벨, 자식을 읽은 뒤 그 부모를(리프는 자기 자신을 먼저) |
 | 실패 시           | 낙관적 실패 → 비관적으로 처음부터 재탐색 | 실패 개념 없음(항상 성공, 필요시 우회) | 해당 없음                        | 형제 리프가 바쁘면 split은 처음부터 재시도, underflow는 재조정 생략 |
 | 최대 동시 보유 락 | O(트리 높이) (비관 모드)                 | 보통 2개, ascent 시 최대 3개           | 0 (트리 전체가 커넥션 뮤텍스 뒤) | O(안전하지 않은 조상 수)            |
 
