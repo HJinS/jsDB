@@ -1,5 +1,6 @@
 package index.btree
 
+import config.IndexConfig
 import config.SimpleConfig
 import config.StorageConfig
 import helper.serializer.RowDataSerializerHelper
@@ -29,7 +30,9 @@ private const val MOVED_OFFSET = 100_000
  * #96: whether a node splits, or lends a record, is decided by key count (`maxKeys`), but what fits in a page is
  * bytes. With big values or big keys the two disagree, and the step that moves a record throws PAGE_FULL halfway:
  * - a redistribute took a record out of the sibling, then failed to put it in this node - the key was gone;
- * - a split put the promoted key into a parent that had room by count but not by bytes.
+ * - a split put the promoted key into a parent that had room by count but not by bytes;
+ * - the descent judged a parent safe by the leaf's record instead of by the key its child would push up, and let go of
+ *   ancestors a split then had to change.
  *
  * Every case here runs single-threaded and only checks that nothing throws and every key is still there, in order.
  */
@@ -42,9 +45,11 @@ class BTreeByteCapacityTest :
 
         val seeds = 1..20
 
-        fun newTree(keyType: ColumnType): TypedBTree<PaddedRef> {
-            val config =
-                SimpleConfig(StorageConfig(dbPath = "test-btree-byte-capacity-${Uuid.random()}.db", poolSize = 256))
+        fun newTree(keyType: ColumnType, indexConfig: IndexConfig = IndexConfig()): TypedBTree<PaddedRef> {
+            val config = SimpleConfig(
+                StorageConfig(dbPath = "test-btree-byte-capacity-${Uuid.random()}.db", poolSize = 256),
+                indexConfig,
+            )
             files += File(config.storageConfig.dbPath)
             val disk = DiskManager(config.storageConfig, config.indexConfig)
             val pool =
@@ -169,6 +174,63 @@ class BTreeByteCapacityTest :
                             val keys = (0 until 8000).map { if (random.nextBoolean()) bigKey(it) else smallKey(it) }
                             keys.shuffled(random).forEachIndexed { i, key -> tree.insert(listOf(key), PaddedRef(i)) }
                             tree.shouldHoldExactly(keys.sorted())
+                        }
+                    }
+                }
+            }
+
+            // An update judges a parent by the child's promoted key too - and by a key to spare, as its delete half
+            // can underflow - and a delete by a key to spare alone.
+            `when`("most of them are moved past all the others, and then most of the rest are deleted") {
+                then("every split and rebalance finds the nodes it changes still locked, and the rest are there") {
+                    for (seed in seeds.take(5)) {
+                        withClue("seed $seed") {
+                            val tree = newTree(ColumnType.STRING)
+                            val random = Random(seed)
+                            val keys = (0 until 8000).map { if (random.nextBoolean()) bigKey(it) else smallKey(it) }
+                            keys.shuffled(random).forEachIndexed { i, key -> tree.insert(listOf(key), PaddedRef(i)) }
+                            // "m" sorts after every digit, so a moved key lands past all the others.
+                            val moved = keys.shuffled(random).take(6000).toSet()
+                            moved.forEachIndexed { i, key -> tree.update(listOf(key), listOf("m$key"), PaddedRef(i)) }
+                            val deleted = keys.filterNot { it in moved }.shuffled(random).take(1500).toSet()
+                            deleted.forEach { tree.delete(listOf(it)) }
+                            val kept = keys.filterNot { it in moved || it in deleted } + moved.map { "m$it" }
+                            tree.shouldHoldExactly(kept.sorted())
+                        }
+                    }
+                }
+            }
+        }
+
+        given("a tree of maxKeys 4, so most leaves hold only 2 or 3 records") {
+            // #96-c: a delete, or an update, that reaches a leaf without a record to spare judges the parent by the
+            // leaf's promotion key - but a leaf of 2 records is too small to split and has none. Reading it threw.
+            `when`("most keys are deleted in random order") {
+                then("every key left is still there") {
+                    for (seed in seeds) {
+                        withClue("seed $seed") {
+                            val tree = newTree(ColumnType.INT, IndexConfig(maxKeys = 4))
+                            val random = Random(seed)
+                            (0 until 2000).shuffled(random).forEach { tree.insert(listOf(it), PaddedRef(it)) }
+                            val deleted = (0 until 2000).shuffled(random).take(1900).toSet()
+                            deleted.forEach { tree.delete(listOf(it)) }
+                            tree.shouldHoldExactly((0 until 2000).filterNot { it in deleted })
+                        }
+                    }
+                }
+            }
+
+            `when`("most keys are moved past all the others in random order") {
+                then("every key ends up where it belongs") {
+                    for (seed in seeds) {
+                        withClue("seed $seed") {
+                            val tree = newTree(ColumnType.INT, IndexConfig(maxKeys = 4))
+                            val random = Random(seed)
+                            (0 until 2000).shuffled(random).forEach { tree.insert(listOf(it), PaddedRef(it)) }
+                            val moved = (0 until 2000).shuffled(random).take(1900).toSet()
+                            moved.forEach { tree.update(listOf(it), listOf(it + MOVED_OFFSET), PaddedRef(it)) }
+                            val stayed = (0 until 2000).filterNot { it in moved }
+                            tree.shouldHoldExactly(stayed + moved.sorted().map { it + MOVED_OFFSET })
                         }
                     }
                 }
