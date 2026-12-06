@@ -82,6 +82,22 @@ InnoDB `rw_lock_t`/PostgreSQL content lock과 같은 "CAS 우선, 실패 시에�
 > `fetchPage()`가 디스크 읽기 전에 `frame.latch.writeLock()`을 미리 잡는 것도, InnoDB가 AIO 읽기 시 X-lock을 거는 것과 같은 이유다
 > - 디스크에서 버퍼로 데이터를 채우는 것 자체가 버퍼 입장에선 "쓰기"라서, 그 구간엔 아무도(읽기조차) 못 들어오게 막아야 한다.
 
+**기다리지 않는 fetch** (`tryFetchPage`, #84)
+- `fetchPage`와 같은 경로를 쓰되, 캐시된 프레임의 latch를 `tryLock`으로만 잡는다. 실패하면 pin을 되돌리고 `null`을 반환한다.
+- B-tree의 쓰기가 형제 리프를 잡을 때 쓴다. 기다리지 않으므로 반대 방향으로 잡는 Cursor와 교착하지 않는다([btree-latch-crabbing.md](../index/btree-latch-crabbing.md) "형제 리프 잠금").
+
+**한 pageId는 프레임 하나에만** (`newPage`, #82)
+
+해제된 페이지는 free list의 다음 포인터를 읽느라 fetch되어 이미 프레임에 캐시돼 있을 수 있다. 예전에는 `newPage`가 그 위에 새 프레임을 잡고 `pageTable`을 덮어써서, 같은 pageId가 프레임 두 개에 걸렸다. 옛 프레임이 축출될 때 새 프레임의 매핑까지 지워져 `PAGE_NOT_FOUND_IN_CACHE`가 났다(BUG-044). 지금은 호출 시점의 상태에 따라 처리한다.
+
+| pageId 상태 | `newPage` 처리 |
+|---|---|
+| 캐시에 없음 | 빈 프레임을 할당 |
+| 캐시에 있음, pin 0 | 그 프레임을 재사용. 옛 사본은 곧 덮어쓰므로 dirty여도 디스크에 쓰지 않음 |
+| 캐시에 있음, pin > 0 | `PAGE_IN_USE`. 아무 상태도 바꾸기 전에 던짐 |
+
+`deletePage`는 프레임을 free list로 돌려보낼 때 replacer에서도 제거한다(`ReplacementPolicy.remove`). 또 해제한 페이지는 free list에 넣을 때(`FreeSpaceManager.addFreePageID`) 타입을 `EMPTY`로 표시하므로, 옛 번호로 읽으면 버려진 노드를 조용히 읽지 않고 `INVALID_PAGE_TYPE`이 난다(#90).
+
 ---
 
 ## 부록. 버퍼 풀의 스코프 — 서버/프로세스 전역 vs 커넥션별
