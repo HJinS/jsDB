@@ -1,8 +1,13 @@
 package index.btree.node
 
 import config.IndexConfig
+import exception.IndexException
+import index.btree.BTreeOptMode
 import index.data.NodeSplitData
 import storageEngine.page.SlottedPage
+import util.EngineErrorDetail
+import util.ErrorCode
+import util.requireOrThrow
 
 class LeafNode(indexConfig: IndexConfig, page: SlottedPage) : Node(indexConfig, page) {
 
@@ -162,6 +167,39 @@ class LeafNode(indexConfig: IndexConfig, page: SlottedPage) : Node(indexConfig, 
         }
         return hasRoomFor(SlottedPage.getRequiredSpace(borrowedKey, borrowedValue)) &&
             separatorFits(parentNode, separatorIdx, newSeparator)
+    }
+
+    override val promotionKey: ByteArray?
+        get() = keyView.getOrNull(promotionKeyIdx() + 1)
+
+    /**
+     * Whether, for latch crabbing, everything above this leaf can be let go once the descent has reached it: the
+     * [optMode] operation is then sure to change this leaf alone.
+     * - INSERT: [key]/[value] fit without a split - the same check the insert makes before splitting.
+     * - DELETE: a record can go without underflowing ([hasSurplusKey]).
+     * - UPDATE: both, since the descent doesn't know yet whether the update stays here (replace in place) or turns
+     *   into a delete here and an insert elsewhere.
+     * - SELECT: always - reads never change the tree.
+     *
+     * If this is false, the parent may still be safe: see [InternalNode.isSafeNode].
+     * */
+    fun isSafeNode(optMode: BTreeOptMode, key: ByteArray? = null, value: ByteArray? = null): Boolean = when (optMode) {
+        BTreeOptMode.INSERT -> fitsWithoutSplit(key, value)
+        BTreeOptMode.DELETE -> hasSurplusKey
+        BTreeOptMode.UPDATE -> fitsWithoutSplit(key, value) && hasSurplusKey
+        BTreeOptMode.SELECT -> true
+    }
+
+    private fun fitsWithoutSplit(key: ByteArray?, value: ByteArray?): Boolean {
+        requireOrThrow(key != null && value != null) {
+            IndexException(
+                ErrorCode.INVALID_SAFE_CHECK,
+                EngineErrorDetail(
+                    reason = "Key and value must be provided for safe check when optMode is Insert or Update",
+                ),
+            )
+        }
+        return !wouldOverflowWithCompaction(key, value)
     }
 
     /**

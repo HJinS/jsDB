@@ -1,6 +1,7 @@
 package index.btree.node
 
 import config.IndexConfig
+import index.btree.BTreeOptMode
 import index.data.NodeSplitData
 import index.serializer.PageIDSerializer
 import storageEngine.page.SlottedPage
@@ -81,6 +82,37 @@ class InternalNode(
         val startSlot = page.recordCount
         for (slotId in keys.indices) {
             page.insertData(startSlot + slotId, keys[slotId], values[slotId])
+        }
+    }
+
+    override val promotionKey: ByteArray?
+        get() = keyView.getOrNull(promotionKeyIdx())
+
+    /**
+     * Whether this node can take in a downlink for a child: [key] paired with the child's page id. A split checks it
+     * before inserting its promoted key here, and the descent checks it before letting go of what's above this node -
+     * the two have to agree, or the descent lets go of a node the split then has to change (#96).
+     * */
+    fun canTakeDownlink(key: ByteArray): Boolean = !wouldOverflowWithCompaction(key, ByteArray(Long.SIZE_BYTES))
+
+    /**
+     * Whether, for latch crabbing, everything above this node can be let go. Judged from below, once the descent holds
+     * the child it goes into next (#96-c): what this node may have to take in is that child's [promotionKey], not the
+     * leaf's record, and that's only known after reading the child.
+     * - INSERT: the child's [childPromotionKey] fits here ([canTakeDownlink]), so a split stops at this node - or the
+     *   child has none ([Node.promotionKey] is null), being too small to split.
+     * - DELETE: an entry can go without underflowing ([hasSurplusKey]).
+     * - UPDATE: both, as for [LeafNode.isSafeNode].
+     * - SELECT: always - reads never change the tree.
+     * */
+    fun isSafeNode(optMode: BTreeOptMode, childPromotionKey: ByteArray?): Boolean = when (optMode) {
+        BTreeOptMode.SELECT -> true
+
+        BTreeOptMode.DELETE -> hasSurplusKey
+
+        BTreeOptMode.INSERT, BTreeOptMode.UPDATE -> {
+            val takesChildSplit = childPromotionKey == null || canTakeDownlink(childPromotionKey)
+            takesChildSplit && (optMode == BTreeOptMode.INSERT || hasSurplusKey)
         }
     }
 

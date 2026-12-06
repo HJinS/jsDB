@@ -72,8 +72,11 @@ class BTreeByteCapacityTest :
             withClue("backward walk") { walk(ScanDirection.BACKWARD) shouldBe expected.reversed() }
         }
 
+        /** A 5-byte key, sorting right before [bigKey] of the same `i`. */
+        fun smallKey(i: Int) = "%05d".format(i)
+
         /** A key of about 110 bytes: about 30 fit in a 4 KB internal node, though `maxKeys` is 64. */
-        fun bigKey(i: Int) = "%05d".format(i) + "k".repeat(105)
+        fun bigKey(i: Int) = smallKey(i) + "k".repeat(105)
 
         given("leaves of values from 0 to 200 bytes") {
             `when`("most of them are deleted in random order") {
@@ -147,6 +150,25 @@ class BTreeByteCapacityTest :
                             val deleted = (0 until 4000).shuffled(random).take(3800).toSet()
                             deleted.forEach { tree.delete(listOf(bigKey(it))) }
                             tree.shouldHoldExactly((0 until 4000).filterNot { it in deleted }.map(::bigKey))
+                        }
+                    }
+                }
+            }
+        }
+
+        given("keys of 5 and of about 110 bytes, mixed") {
+            // #96-c: the descent judged an internal node safe by the leaf's own (key, value), but what the node
+            // has to take in is the downlink its child promotes. A 5-byte key passes a parent that a 110-byte
+            // promoted key no longer fits in, so the ancestors above it were already let go when the split reached it.
+            `when`("8000 of them are inserted in random order") {
+                then("every split finds its parent still locked, and every key is there") {
+                    for (seed in seeds) {
+                        withClue("seed $seed") {
+                            val tree = newTree(ColumnType.STRING)
+                            val random = Random(seed)
+                            val keys = (0 until 8000).map { if (random.nextBoolean()) bigKey(it) else smallKey(it) }
+                            keys.shuffled(random).forEachIndexed { i, key -> tree.insert(listOf(key), PaddedRef(i)) }
+                            tree.shouldHoldExactly(keys.sorted())
                         }
                     }
                 }

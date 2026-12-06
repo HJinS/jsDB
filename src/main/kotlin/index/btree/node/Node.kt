@@ -148,6 +148,15 @@ sealed class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
     fun promotionKeyIdx() = floor(page.recordCount.toDouble() / 2.0).toInt()
 
     /**
+     * The key this node would hand up to its parent if it split now - what `split(promotionKeyIdx())` promotes. The
+     * descent reads it to judge, before anything changes, whether the parent could take it (#96-c).
+     *
+     * Null if there are too few records to split into two non-empty halves (a leaf needs 3), so nothing would go up.
+     * A deletion or an update can reach such a node on the way down.
+     * */
+    abstract val promotionKey: ByteArray?
+
+    /**
      * Order node and return separationKey by the following rule.
      * Separation Key:
      * 1. keyIdx - 1 when merging with the left sibling.
@@ -169,52 +178,6 @@ sealed class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
      * the record.
      * */
     abstract fun canBorrowFrom(sibling: Node, parentNode: InternalNode, keyIdx: Int): Boolean
-
-    /**
-     * Whether it's safe, for latch crabbing, to release the ancestor locks/pins already held once
-     * the descent has reached this node for the given [optMode] — i.e. whether the actual
-     * operation at this node is guaranteed not to trigger a split/merge that propagates upward.
-     * - INSERT: safe only if this node has both a free key slot and enough physical space for
-     *   [key]/[value] ([wouldOverflow]) — otherwise a split here could propagate to the parent.
-     * - DELETE: safe if this node has more than the minimum key count ([hasSurplusKey]) —
-     *   otherwise a merge/redistribute here could propagate to the parent.
-     * - UPDATE: safe only if both [hasSurplusKey] (a same-node delete could still underflow) and
-     *   `!wouldOverflow` (a same-node re-insert could still overflow) hold — the descent doesn't
-     *   yet know which of the two the update will actually turn into (in-place replace vs.
-     *   delete-here-then-insert-elsewhere), so both must be safe.
-     * - SELECT: always safe — reads never trigger structural changes.
-     * */
-    fun isSafeNode(optMode: BTreeOptMode, key: ByteArray? = null, value: ByteArray? = null) = when (optMode) {
-        BTreeOptMode.INSERT -> {
-            if (!(key != null && value != null)) {
-                throw IndexException(
-                    ErrorCode.INVALID_SAFE_CHECK,
-                    EngineErrorDetail(
-                        reason = "Key, Value must be provided for safe check when optMode is Insert or Update",
-                    ),
-                )
-            }
-            // TODO(#96-c): for an internal node, key/value here are the leaf's - but what an internal node would take
-            //  in is (promoted key, 8-byte page id). Needs a bound on key size first.
-            keyCount < indexConfig.maxKeys && !wouldOverflow(key, value)
-        }
-
-        BTreeOptMode.DELETE -> hasSurplusKey
-
-        BTreeOptMode.UPDATE -> {
-            if (!(key != null && value != null)) {
-                throw IndexException(
-                    ErrorCode.INVALID_SAFE_CHECK,
-                    EngineErrorDetail(
-                        reason = "Key, Value must be provided for safe check when optMode is Insert or Update",
-                    ),
-                )
-            }
-            !wouldOverflow(key, value) && hasSurplusKey
-        }
-
-        BTreeOptMode.SELECT -> true
-    }
 
     fun wouldOverflow(key: ByteArray, value: ByteArray) =
         page.freeSpace < SlottedPage.getRequiredSpace(key, value) || keyCount >= indexConfig.maxKeys

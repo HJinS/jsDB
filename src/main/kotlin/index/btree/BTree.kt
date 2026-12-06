@@ -286,14 +286,12 @@ class BTree(
         if (rootPageId == INVALID_PAGE_ID) return null
         val traceNode: Stack<Triple<Long, Int, PageLock>> = Stack<Triple<Long, Int, PageLock>>()
         val lockManager = LockManager(LockMode.READ)
-        val (leafNodePageId, keyIdx, isExist) =
-            searchLeafNode(key, null, traceNode, lockManager, BTreeOptMode.SELECT)
-        // The leaf's lock was already fetched and pushed by searchLeafNode above - just reuse it,
+        val (leafNodePageId, keyIdx, isExist) = searchLeafNode(key, null, traceNode, lockManager, BTreeOptMode.SELECT)
+        // The leaf's lock was already fetched and pushed by searchLeafNode above - just reuse it. Its ancestors were
+        // let go there too, as a read is always safe.
         val lock = lockManager.last
         val value: ByteArray? = lock.asReadView { buffer ->
             val currentPage = SlottedPage(indexConfig, leafNodePageId, buffer)
-            val node = Node.from(indexConfig, currentPage)
-            if (node.isSafeNode(BTreeOptMode.SELECT)) lockManager.releaseAncestor(lock)
             if (isExist) currentPage.getData(keyIdx).second else null
         }
         lockManager.close()
@@ -339,11 +337,9 @@ class BTree(
         lockManager.push(storageManager.fetchPage(leafNodePageIdCursor!!, LockMode.READ))
         while (true) {
             val currentLock = lockManager.last
-            var isSafeToUnlockAncestor = false
             val nextLeafNodePageId = currentLock.asReadView { buffer ->
                 val page = SlottedPage(indexConfig, leafNodePageIdCursor!!, buffer)
                 val currentNode = Node.from(indexConfig, page)
-                isSafeToUnlockAncestor = currentNode.isSafeNode(BTreeOptMode.SELECT)
                 val keys = currentNode.keyView
                 val values = currentNode.valueView
                 for (idx in keys.indices) {
@@ -353,7 +349,8 @@ class BTree(
                 }
                 page.rightSiblingPageId
             }
-            if (isSafeToUnlockAncestor) lockManager.releaseAncestor(currentLock)
+            // A read never changes the tree, so whatever is held above can always go.
+            lockManager.releaseAncestor(currentLock)
             currentLock.close()
             if (nextLeafNodePageId == INVALID_PAGE_ID) break
             val nextLock = storageManager.fetchPage(nextLeafNodePageId, LockMode.READ)
@@ -391,7 +388,7 @@ class BTree(
         lockManager: LockManager,
         traceNode: Stack<Triple<Long, Int, PageLock>>,
     ) {
-        if (node.wouldOverflow(key, value)) {
+        if (node.wouldOverflowWithCompaction(key, value)) {
             val separatorKey = page.getData(node.promotionKeyIdx() + 1).first
             try {
                 val currentLockSize = lockManager.size
@@ -769,12 +766,7 @@ class BTree(
                         val parentNode = Node.from(indexConfig, parentPage) as InternalNode
                         // Checked before inserting (#96): a page can't hold more than fits, not even for a moment, so
                         // a downlink that doesn't fit is carried up instead and the parent splits next round.
-                        val downlinkFits =
-                            !parentNode.wouldOverflowWithCompaction(
-                                nodeSplitData.promotionKey,
-                                ByteArray(Long.SIZE_BYTES),
-                            )
-                        if (downlinkFits) {
+                        if (parentNode.canTakeDownlink(nodeSplitData.promotionKey)) {
                             parentNode.insertAt(
                                 currentSlotIdx,
                                 nodeSplitData.promotionKey,
@@ -847,32 +839,56 @@ class BTree(
         traceNode.push(Triple(rootPageId, -1, rootPageLock))
         while (true) {
             val currentLock = lockManager.last
-            var isSafeToUnlockAncestor = false
             currentLock.asReadView { buffer ->
                 val currentPage = SlottedPage(indexConfig, pageIdCursor, buffer)
-                val currentNode = Node.from(indexConfig, currentPage)
-                if (currentNode.isSafeNode(operationMode, key, value)) isSafeToUnlockAncestor = true
-
-                if (currentNode.isLeaf) {
-                    if (lowerBound) {
-                        val idx = currentNode.lowerBound(key)
-                        val isExist = idx < currentPage.recordCount && currentPage.getData(idx).first.contentEquals(key)
-                        return Triple(pageIdCursor, idx, isExist)
+                when (val currentNode = Node.from(indexConfig, currentPage)) {
+                    is InternalNode -> {
+                        releaseAboveParentIfSafe(currentNode, lockManager, operationMode)
+                        val childIdx = if (lowerBound) currentNode.lowerBound(key) else currentNode.search(key).first
+                        val nextPageId = currentNode.childPageId(childIdx)
+                        val nextLock = storageManager.fetchPage(nextPageId, lockManager.lockMode)
+                        lockManager.push(nextLock)
+                        traceNode.push(Triple(nextPageId, childIdx, nextLock))
+                        pageIdCursor = nextPageId
                     }
-                    val (searchIdx, isExist) = currentNode.search(key, true)
-                    return Triple(pageIdCursor, searchIdx, isExist)
-                } else {
-                    val currentInternalNode = currentNode as InternalNode
-                    val childIdx = if (lowerBound) currentNode.lowerBound(key) else currentNode.search(key).first
-                    val nextPageId = currentInternalNode.childPageId(childIdx)
-                    val nextLock = storageManager.fetchPage(nextPageId, lockManager.lockMode)
-                    if (isSafeToUnlockAncestor) lockManager.releaseAncestor(currentLock)
-                    lockManager.push(nextLock)
-                    traceNode.push(Triple(nextPageId, childIdx, nextLock))
-                    pageIdCursor = nextPageId
+
+                    is LeafNode -> {
+                        // The leaf is judged first: if it's safe the parent doesn't matter, and its promotion key
+                        // only exists once it's full enough to split.
+                        if (currentNode.isSafeNode(operationMode, key, value)) {
+                            lockManager.releaseAncestor(currentLock)
+                        } else {
+                            releaseAboveParentIfSafe(currentNode, lockManager, operationMode)
+                        }
+                        if (lowerBound) {
+                            val idx = currentNode.lowerBound(key)
+                            val isExist =
+                                idx < currentPage.recordCount && currentPage.getData(idx).first.contentEquals(key)
+                            return Triple(pageIdCursor, idx, isExist)
+                        }
+                        val (searchIdx, isExist) = currentNode.search(key, true)
+                        return Triple(pageIdCursor, searchIdx, isExist)
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Latch crabbing, judged one level late (#96-c): lets go of everything above [currentNode]'s parent if the parent
+     * is safe for [optMode] - for an insert, if it can take [currentNode]'s promotion key, which is only known once
+     * [currentNode] has been read. The parent itself stays held, as a split of [currentNode] would still change it.
+     *
+     * The root has no parent held, so there's nothing to judge there.
+     * */
+    private fun releaseAboveParentIfSafe(currentNode: Node, lockManager: LockManager, optMode: BTreeOptMode) {
+        if (lockManager.size < 2) return
+        val parentLock = lockManager.at(lockManager.size - 2)
+        val isParentSafe = parentLock.asReadView { parentBuffer ->
+            val parentNode = InternalNode(indexConfig, SlottedPage(indexConfig, parentLock.pageId, parentBuffer))
+            parentNode.isSafeNode(optMode, currentNode.promotionKey)
+        }
+        if (isParentSafe) lockManager.releaseAncestor(parentLock)
     }
 
     /**
@@ -905,11 +921,9 @@ class BTree(
         lockManager.push(storageManager.fetchPage(pageIdCursor, lockManager.lockMode))
         while (true) {
             val currentPageLock = lockManager.last
-            var isSafeToUnlockAncestor = false
             val nextPageId = currentPageLock.asReadView { buffer ->
                 val currentPage = SlottedPage(indexConfig, pageIdCursor, buffer)
                 val currentNode = Node.from(indexConfig, currentPage)
-                isSafeToUnlockAncestor = currentNode.isSafeNode(BTreeOptMode.SELECT)
                 if (currentNode.isLeaf) {
                     isLeaf = true
                     pageIdCursor
@@ -917,7 +931,8 @@ class BTree(
                     selectChild(currentNode as InternalNode)
                 }
             }
-            if (isSafeToUnlockAncestor) lockManager.releaseAncestor(currentPageLock)
+            // A read never changes the tree, so whatever is held above can always go.
+            lockManager.releaseAncestor(currentPageLock)
             if (isLeaf) break
             val nextLock = storageManager.fetchPage(nextPageId, lockManager.lockMode)
             lockManager.push(nextLock)
