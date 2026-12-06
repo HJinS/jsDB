@@ -73,6 +73,11 @@ return null  // 상한 없음 (unbounded)
 
 두 표가 서로 정확히 뒤집힌 대칭이다
 
+종료 bound가 있는데 `serializeUpper`가 `null`(successor 없음, 즉 DESC NULL 그룹이 트리 끝까지 이어짐)이면 방향에 따라 뜻이 다르다.
+
+- **FORWARD, 포함 상한**: 그 그룹이 끝까지 이어지므로 "정지 조건 없음"이다. 끝까지 읽는다.
+- **BACKWARD, 미포함 하한**: 그 그룹보다 큰 것만 남아야 하는데 그런 것은 없다. **빈 결과**다. 예전에는 이것도 "정지 조건 없음"으로 처리해 전체 행을 반환했다(BUG-040).
+
 - `serializeUpper` 하나로 "inclusive 상한"과 "exclusive 하한 seek"를 둘 다 커버하므로 별도의 predecessor(-1) 연산은 필요 없다.
 
 컬럼 4개짜리 인덱스에서 `col3<=100`(col4는 무조건)처럼 **explicit range도 뒤에 unconstrained 컬럼이 남으면 prefix 검색과 동일하게 successor가 필요**하다
@@ -117,11 +122,15 @@ return null  // 상한 없음 (unbounded)
 
 - **`boundGiven=false`**(이 방향의 seek 기준에 조건 자체가 없음): 비교할 key가 없으니 `findExtremeLeafPageId`로 곧장 leftmost/rightmost leaf로 내려간다.
 - **`key==null`**(조건은 있었지만 `serializeUpper`가 successor를 못 만든 경우): BACKWARD는 그 끝 그룹 자체가 seek 대상이니 rightmost로. FORWARD는 "그보다 큰 것"이 존재하지 않으므로 결과가 아예 없음(`null` 리턴)
-- **그 외**: `searchLeafNode(key)`로 "key 이상인 첫 슬롯"(lower-bound)을 찾는다.
+- **그 외**: `searchLeafNode(key, lowerBound = true)`로 "key 이상인 **첫** 슬롯"(lower-bound)을 찾는다.
 
-> **`searchLeafNode` - lower-bound 검색**
-> [SlottedPage.binarySearch](../../src/main/kotlin/storageEngine/page/SlottedPage.kt)는 표준 Java 스타일 - 못 찾으면 insertion point를 `-(low+1)`로 인코딩해서 리턴한다.
-> `Node.search(key, exactIndex=true)`는 일치하면 `(그 위치, true)`, 안 하면 `(insertion point, false)`를 리턴하는데, 두 경우 다 "key 이상인 첫 슬롯"이라는 동일한 의미를 갖는다.
+> **`searchLeafNode` - lower-bound 검색 (#77)**
+> [SlottedPage.binarySearch](../../src/main/kotlin/storageEngine/page/SlottedPage.kt)는 같은 키가 여러 개면 **아무 위치에서나** 멈춘다. 그래서 seek는 `binarySearch`가 아니라 `SlottedPage.lowerBound` / `Node.lowerBound`(key 이상인 첫 슬롯)를 쓴다.
+>
+> - **내부 노드**: 구분 키와 같으면 **왼쪽** 자식으로 내려간다. 자식 `i`는 구분 키 `i`의 왼쪽에 있으므로, 같은 키의 첫 중복이 있을 수 있는 쪽이다. `Node.search`는 같은 구분 키에서 오른쪽(`idx + 1`)으로 가서, 왼쪽 리프에 있는 앞쪽 중복을 통째로 놓쳤다.
+> - **리프**: 첫 중복에서 멈춘다. `binarySearch`는 중복의 중간에서 멈출 수 있다.
+>
+> 이 옵션은 범위 스캔의 시작점에서만 켠다. 삽입/삭제 경로는 `Node.search`를 그대로 쓴다(BUG-042).
 
 **`keyIdx` 보정**: seek boundary가 direction별로 이미 다르게 만들어져 있어서(위 표의 seek 열), 그 결과 해석도 달라진다.
 
