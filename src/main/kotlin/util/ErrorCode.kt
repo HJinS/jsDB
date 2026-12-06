@@ -15,7 +15,8 @@ package util
  *   something else still depends on it.
  * - 42 (Syntax Error or Access Rule Violation): duplicate definition, reference to a nonexistent
  *   object, invalid definition.
- * - 54 (Program Limit Exceeded): a statement too complex to process (e.g. nested too deeply).
+ * - 54 (Program Limit Exceeded): a statement too complex to process (e.g. nested too deeply), or a record too big
+ *   to store.
  * - XX (Internal Error): a storage-engine- or index-internal failure, or corrupted stored data -
  *   not a SQL-semantic condition a caller's query can trigger through normal use.
  */
@@ -72,9 +73,17 @@ enum class ErrorCode(val sqlState: String) {
     /** The expression is valid SQL but this engine doesn't evaluate it yet (LIKE, arithmetic, concatenation, unary minus). */
     FEATURE_NOT_SUPPORTED("0A000"),
 
+    // --- index.btree: limits a caller can run into ---
+
+    /** A record bigger than a third of a page: a split couldn't promise room for it (#96). */
+    RECORD_TOO_LARGE("54000"),
+
     // --- index.btree / index.serializer: structural or logic invariant violations ---
     INVALID_TRACE_STACK("XX000"),
     EMPTY_TREE("XX000"),
+
+    /** A node asked where to split with too few records to make two halves - none at all, or a single leaf record. */
+    TOO_FEW_RECORDS_TO_SPLIT("XX000"),
     INVALID_NODE_TYPE("XX000"),
     INVALID_SAFE_CHECK("XX000"),
     INVALID_BYTES("XX000"),

@@ -1,10 +1,19 @@
 package index.btree.node
 
 import config.IndexConfig
+import exception.IndexException
+import index.btree.BTreeOptMode
 import index.data.NodeSplitData
 import storageEngine.page.SlottedPage
+import util.EngineErrorDetail
+import util.ErrorCode
+import util.requireOrThrow
 
 class LeafNode(indexConfig: IndexConfig, page: SlottedPage) : Node(indexConfig, page) {
+    private companion object {
+        /** One record for each half: a leaf keeps every key, so a split doesn't use one up. */
+        const val MIN_RECORDS_TO_SPLIT = 2
+    }
 
     val next: Long
         get() = page.rightSiblingPageId
@@ -18,16 +27,14 @@ class LeafNode(indexConfig: IndexConfig, page: SlottedPage) : Node(indexConfig, 
      * Unlike [InternalNode.split], the promotion key is **copied**, not moved: B+Tree leaves must
      * hold every actual key, so it stays as the new (right) node's first key while also being
      * handed up to the parent as the separator (see BUG-030 in `history/bugs/`).
-     * - PromotionKey: floor(len / 2)
      * - Key separation: [0, promotionKeyIdx], [promotionKeyIdx+1, len-1]
      * - Value separation: [0, promotionKeyIdx], [promotionKeyIdx+1, len-1]
      *
+     * @param promotionKeyIdx The last slot that stays in this node, chosen by the caller (usually [promotionKeyIdx]).
      * @see splitData
-     * @see promotionKeyIdx
      * @return [NodeSplitData] holding the right node's split keys/values and the promotion key.
      * */
-    fun split(): NodeSplitData {
-        val promotionKeyIdx = promotionKeyIdx()
+    fun split(promotionKeyIdx: Int): NodeSplitData {
         val (splitKeys, splitValues) = splitData(promotionKeyIdx)
         val promotionKey = splitKeys.first()
         return NodeSplitData(
@@ -145,6 +152,73 @@ class LeafNode(indexConfig: IndexConfig, page: SlottedPage) : Node(indexConfig, 
             parentNode.deleteData(separationKey)
             return leftNode.pageId to rightNode.pageId
         }
+    }
+
+    /**
+     * A leaf takes in the sibling's own record. From the right: its first record, and the parent's separator becomes
+     * the sibling's second key (its first once the record has moved). From the left: its last record, which also
+     * becomes the separator, as this leaf's new first key.
+     *
+     * @see Node.canBorrowFrom
+     * */
+    override fun canBorrowFrom(sibling: Node, parentNode: InternalNode, keyIdx: Int): Boolean {
+        val fromRight = isLeft(sibling.pageId, parentNode, keyIdx)
+        val (borrowedKey, borrowedValue) = sibling.page.getData(if (fromRight) 0 else sibling.keyCount - 1)
+        val (separatorIdx, newSeparator) = if (fromRight) {
+            keyIdx to sibling.page.getData(1).first
+        } else {
+            keyIdx - 1 to borrowedKey
+        }
+        return hasRoomFor(SlottedPage.getRequiredSpace(borrowedKey, borrowedValue)) &&
+            separatorFits(parentNode, separatorIdx, newSeparator)
+    }
+
+    /** The right half's first key - copied up, not moved (see [split]). */
+    override val promotionKey: ByteArray?
+        get() = if (keyCount < MIN_RECORDS_TO_SPLIT) null else keyView[promotionKeyIdx + 1]
+
+    /**
+     * The record the middle of the bytes falls in can't be cut in two, so it goes whole to the side that is lighter
+     * without it: kept on the left (cut after it) if the records before it weigh less than those after, sent right
+     * (cut before it) otherwise - a tie included. That's the cut leaving the bigger half smallest.
+     *
+     * It never leaves a half empty once there are [MIN_RECORDS_TO_SPLIT] records: cutting before the first record
+     * would need nothing after it, and cutting after the last, the records before it to weigh less than nothing.
+     * */
+    override val promotionKeyIdx: Int
+        get() {
+            val (midpointSlotId, bytesBefore, bytesAfter) = byteMidpoint
+            return if (bytesBefore < bytesAfter) midpointSlotId else midpointSlotId - 1
+        }
+
+    /**
+     * Whether, for latch crabbing, everything above this leaf can be let go once the descent has reached it: the
+     * [optMode] operation is then sure to change this leaf alone.
+     * - INSERT: [key]/[value] fit without a split - the same check the insert makes before splitting.
+     * - DELETE: a record can go without underflowing ([hasSurplusKey]).
+     * - UPDATE: both, since the descent doesn't know yet whether the update stays here (replace in place) or turns
+     *   into a delete here and an insert elsewhere.
+     * - SELECT: always - reads never change the tree.
+     *
+     * If this is false, the parent may still be safe: see [InternalNode.isSafeNode].
+     * */
+    fun isSafeNode(optMode: BTreeOptMode, key: ByteArray? = null, value: ByteArray? = null): Boolean = when (optMode) {
+        BTreeOptMode.INSERT -> fitsWithoutSplit(key, value)
+        BTreeOptMode.DELETE -> hasSurplusKey
+        BTreeOptMode.UPDATE -> fitsWithoutSplit(key, value) && hasSurplusKey
+        BTreeOptMode.SELECT -> true
+    }
+
+    private fun fitsWithoutSplit(key: ByteArray?, value: ByteArray?): Boolean {
+        requireOrThrow(key != null && value != null) {
+            IndexException(
+                ErrorCode.INVALID_SAFE_CHECK,
+                EngineErrorDetail(
+                    reason = "Key and value must be provided for safe check when optMode is Insert or Update",
+                ),
+            )
+        }
+        return !wouldOverflowWithCompaction(key, value)
     }
 
     /**

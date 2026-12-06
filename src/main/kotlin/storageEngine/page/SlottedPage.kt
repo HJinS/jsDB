@@ -132,6 +132,14 @@ open class SlottedPage(indexConfig: IndexConfig, pageId: Long = INVALID_PAGE_ID,
         get() = (0 until recordCount).sumOf { data.getShort(HEADER_SIZE + it * SLOT_SIZE + 2).toInt() }
 
     /**
+     * Bytes an insert can really use: [freeSpace] plus the holes [deleteData] left behind, since [insertData] runs a
+     * [compaction] when the gap alone is too small. [freeSpace] only sees the gap between the slot array and the data,
+     * so it says no to records that would fit (#96).
+     * */
+    val freeSpaceAfterCompaction: Int
+        get() = indexConfig.pageSize - HEADER_SIZE - recordBytes - SLOT_SIZE * recordCount
+
+    /**
      * Reads the record at [slotId]
      * - looks up its `(offset, length)` in the slot array, then parses
      * - the `keyLen | key | valueLen | value` layout [insertRecord] wrote.
@@ -434,6 +442,13 @@ open class SlottedPage(indexConfig: IndexConfig, pageId: Long = INVALID_PAGE_ID,
 
         data.putShort(PageHeaderOffset.FREE_SPACE_END.offset, (writePointer - 1).toShort())
     }
+
+    /**
+     * Bytes the record at [slotId] takes in this page, its slot included - what [getRequiredSpace] asked for when it
+     * went in. Read from the slot's length, without copying the record out. Summed over every slot, it is the same
+     * total [recordBytes] and the slots give.
+     * */
+    fun recordSpace(slotId: Int): Int = data.getShort(HEADER_SIZE + slotId * SLOT_SIZE + 2).toInt() + SLOT_SIZE
 
     companion object {
         internal const val HEADER_SIZE = 56

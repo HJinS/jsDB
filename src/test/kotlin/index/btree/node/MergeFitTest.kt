@@ -73,11 +73,21 @@ class MergeFitTest :
                 }
             }
 
+            `when`("freeSpaceAfterCompaction is read") {
+                then("it counts the holes as free too - more than freeSpace, which only sees the gap in the middle") {
+                    val expected = indexConfig.pageSize - HEADER_SIZE - SLOT_SIZE * 3 - live
+                    page.freeSpaceAfterCompaction shouldBe expected
+                    (page.freeSpace < expected) shouldBe true
+                }
+            }
+
             `when`("the page is compacted") {
                 then("recordBytes is exactly the data area the records take up afterwards") {
+                    val promised = page.freeSpaceAfterCompaction
                     page.compaction()
                     page.recordBytes shouldBe live
                     page.freeSpace shouldBe indexConfig.pageSize - HEADER_SIZE - SLOT_SIZE * page.recordCount - live
+                    page.freeSpace shouldBe promised
                 }
             }
         }

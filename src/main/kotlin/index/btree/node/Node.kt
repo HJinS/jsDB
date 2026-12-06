@@ -8,11 +8,13 @@ import storageEngine.page.SlottedPage
 import util.EngineErrorDetail
 import util.ErrorCode
 import util.PageType
-import kotlin.math.floor
 
-abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
+sealed class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
 
     companion object {
+        /** An internal node's value: the child's page id. */
+        private const val CHILD_POINTER_BYTES = Long.SIZE_BYTES
+
         fun from(indexConfig: IndexConfig, page: SlottedPage): Node = when (page.type) {
             PageType.LEAF_NODE -> LeafNode(indexConfig, page)
 
@@ -142,7 +144,58 @@ abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
 
     abstract fun appendAllData(keys: List<ByteArray>, values: List<ByteArray>)
 
-    fun promotionKeyIdx() = floor(page.recordCount.toDouble() / 2.0).toInt()
+    /**
+     * Where a split cuts this node: the slot passed to `split`. Chosen by bytes, not by record count (#96-d), from
+     * [byteMidpoint] - each node type decides what to do with the record the middle falls in. Why one such split
+     * always makes room for the record coming in: `BTree.maxRecordSpace`, the limit that makes it so.
+     * */
+    abstract val promotionKeyIdx: Int
+
+    /**
+     * The record the middle of this node's bytes falls in, with the bytes on either side of it.
+     *
+     * @property slotId The first record whose running total of bytes reaches half the node's total.
+     * @property bytesBefore The bytes of the records before it.
+     * @property bytesAfter The bytes of the records after it.
+     * */
+    protected data class ByteMidpoint(val slotId: Int, val bytesBefore: Int, val bytesAfter: Int)
+
+    /** Bytes all of this node's records take in its page, slots included. */
+    private val usedSpace: Int
+        get() = page.recordBytes + SlottedPage.SLOT_SIZE * page.recordCount
+
+    /**
+     * Adds up the records' bytes from the first one and stops at the first record where the total reaches half.
+     * Doubling the running total instead of halving [usedSpace] keeps the comparison in integers.
+     *
+     * The running total ends at exactly [usedSpace], as both read the same slot lengths, so every node with a record
+     * has a midpoint. An empty one has nothing to split.
+     * */
+    protected val byteMidpoint: ByteMidpoint
+        get() {
+            val total = usedSpace
+            var runningTotal = 0
+            for (slotId in 0 until page.recordCount) {
+                val recordSpace = page.recordSpace(slotId)
+                runningTotal += recordSpace
+                if (2 * runningTotal >= total) {
+                    return ByteMidpoint(slotId, runningTotal - recordSpace, total - runningTotal)
+                }
+            }
+            throw IndexException(
+                ErrorCode.TOO_FEW_RECORDS_TO_SPLIT,
+                EngineErrorDetail(pageId = pageId, pageType = page.type, reason = "No record to split at"),
+            )
+        }
+
+    /**
+     * The key this node would hand up to its parent if it split now - what `split(promotionKeyIdx)` promotes. The
+     * descent reads it to judge, before anything changes, whether the parent could take it (#96-c).
+     *
+     * Null if there are too few records to split into two non-empty halves (a leaf needs 2), so nothing would go up.
+     * A deletion or an update can reach such a node on the way down.
+     * */
+    abstract val promotionKey: ByteArray?
 
     /**
      * Order node and return separationKey by the following rule.
@@ -160,51 +213,18 @@ abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
         }
 
     /**
-     * Whether it's safe, for latch crabbing, to release the ancestor locks/pins already held once
-     * the descent has reached this node for the given [optMode] — i.e. whether the actual
-     * operation at this node is guaranteed not to trigger a split/merge that propagates upward.
-     * - INSERT: safe only if this node has both a free key slot and enough physical space for
-     *   [key]/[value] ([wouldOverflow]) — otherwise a split here could propagate to the parent.
-     * - DELETE: safe if this node has more than the minimum key count ([hasSurplusKey]) —
-     *   otherwise a merge/redistribute here could propagate to the parent.
-     * - UPDATE: safe only if both [hasSurplusKey] (a same-node delete could still underflow) and
-     *   `!wouldOverflow` (a same-node re-insert could still overflow) hold — the descent doesn't
-     *   yet know which of the two the update will actually turn into (in-place replace vs.
-     *   delete-here-then-insert-elsewhere), so both must be safe.
-     * - SELECT: always safe — reads never trigger structural changes.
+     * Whether [redistribute] from [sibling] fits (#96) - checked *before* anything moves, like [fitsInOnePageWith].
+     * Underflow goes by key count, but the one record this node takes in, or the parent's new separator, can still be
+     * too big for the room left. [redistribute] used to delete from the sibling first and then throw PAGE_FULL, losing
+     * the record.
      * */
-    fun isSafeNode(optMode: BTreeOptMode, key: ByteArray? = null, value: ByteArray? = null) = when (optMode) {
-        BTreeOptMode.INSERT -> {
-            if (!(key != null && value != null)) {
-                throw IndexException(
-                    ErrorCode.INVALID_SAFE_CHECK,
-                    EngineErrorDetail(
-                        reason = "Key, Value must be provided for safe check when optMode is Insert or Update",
-                    ),
-                )
-            }
-            keyCount < indexConfig.maxKeys && !wouldOverflow(key, value)
-        }
-
-        BTreeOptMode.DELETE -> hasSurplusKey
-
-        BTreeOptMode.UPDATE -> {
-            if (!(key != null && value != null)) {
-                throw IndexException(
-                    ErrorCode.INVALID_SAFE_CHECK,
-                    EngineErrorDetail(
-                        reason = "Key, Value must be provided for safe check when optMode is Insert or Update",
-                    ),
-                )
-            }
-            !wouldOverflow(key, value) && hasSurplusKey
-        }
-
-        BTreeOptMode.SELECT -> true
-    }
+    abstract fun canBorrowFrom(sibling: Node, parentNode: InternalNode, keyIdx: Int): Boolean
 
     fun wouldOverflow(key: ByteArray, value: ByteArray) =
         page.freeSpace < SlottedPage.getRequiredSpace(key, value) || keyCount >= indexConfig.maxKeys
+
+    fun wouldOverflowWithCompaction(key: ByteArray, value: ByteArray) =
+        page.freeSpaceAfterCompaction < SlottedPage.getRequiredSpace(key, value) || keyCount >= indexConfig.maxKeys
 
     /**
      * Whether [merge] with [sibling] fits in one page (#89). Underflow and merge go by key count, but a few big
@@ -212,15 +232,29 @@ abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
      * the right node's leftmost child (moved out of the page header into a slot).
      * */
     fun fitsInOnePageWith(sibling: Node, parentNode: InternalNode, keyIdx: Int): Boolean {
-        val records = page.recordBytes + sibling.page.recordBytes
-        val slots = SlottedPage.SLOT_SIZE * (page.recordCount + sibling.page.recordCount)
+        val siblingRecords = sibling.usedSpace
         val pulledDown = if (isLeaf) {
             0
         } else {
             val (separationKeyIdx, _, _) = orderNode(sibling, parentNode, keyIdx)
-            val separationKey = parentNode.page.getData(separationKeyIdx).first
-            SlottedPage.getRequiredSpace(separationKey, ByteArray(Long.SIZE_BYTES))
+            childEntrySpace(parentNode.page.getData(separationKeyIdx).first)
         }
-        return SlottedPage.HEADER_SIZE + records + slots + pulledDown <= indexConfig.pageSize
+        return hasRoomFor(siblingRecords + pulledDown)
+    }
+
+    /** Bytes an internal-node entry takes in a page: [key] paired with a child page id, plus its slot. */
+    protected fun childEntrySpace(key: ByteArray): Int =
+        SlottedPage.getRequiredSpace(key, ByteArray(CHILD_POINTER_BYTES))
+
+    /** Whether [bytes] more fit in this page - holes left by deletes included, as an insert compacts first. */
+    protected fun hasRoomFor(bytes: Int): Boolean = bytes <= page.freeSpaceAfterCompaction
+
+    /**
+     * Whether [parentNode] still fits once its separator at [slotId] is replaced by [newSeparator]. The old one is
+     * deleted first ([InternalNode.updateKey]), so only the difference in length has to fit.
+     * */
+    protected fun separatorFits(parentNode: InternalNode, slotId: Int, newSeparator: ByteArray): Boolean {
+        val growth = childEntrySpace(newSeparator) - childEntrySpace(parentNode.page.getData(slotId).first)
+        return growth <= parentNode.page.freeSpaceAfterCompaction
     }
 }
