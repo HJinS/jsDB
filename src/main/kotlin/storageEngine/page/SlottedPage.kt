@@ -443,6 +443,13 @@ open class SlottedPage(indexConfig: IndexConfig, pageId: Long = INVALID_PAGE_ID,
         data.putShort(PageHeaderOffset.FREE_SPACE_END.offset, (writePointer - 1).toShort())
     }
 
+    /**
+     * Bytes the record at [slotId] takes in this page, its slot included - what [getRequiredSpace] asked for when it
+     * went in. Read from the slot's length, without copying the record out. Summed over every slot, it is the same
+     * total [recordBytes] and the slots give.
+     * */
+    fun recordSpace(slotId: Int): Int = data.getShort(HEADER_SIZE + slotId * SLOT_SIZE + 2).toInt() + SLOT_SIZE
+
     companion object {
         internal const val HEADER_SIZE = 56
         internal const val SLOT_SIZE: Short = 4

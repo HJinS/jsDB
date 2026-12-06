@@ -61,6 +61,48 @@ class BTree(
 ) {
     companion object {
         private val pageIDSerializer: PageIDSerializer = PageIDSerializer()
+
+        /** A record may take one of this many shares of what a page holds for records: see [maxRecordSpace]. */
+        private const val RECORD_SHARES_OF_PAGE = 3
+    }
+
+    /**
+     * The most bytes one record may take in a page, slot included ([SlottedPage.getRequiredSpace]) - a third of what
+     * a page holds for records, `U = pageSize - HEADER_SIZE` (1346 bytes of a 4 KB page). Anything bigger is refused
+     * with [ErrorCode.RECORD_TOO_LARGE] (#96-d), as below it one split always makes room.
+     *
+     * Write `R` for this limit and `T` for the bytes of the node being split (`T <= U`, it was in a page). A split
+     * cuts next to the record `c` the middle of `T` falls in ([index.btree.node.Node.promotionKeyIdx]), whose
+     * records before and after weigh `b` and `a`, `b + c + a = T`:
+     * - A leaf gives `c` to the lighter side. Say that's `b <= a`: then `b <= (T - c) / 2`, so `b + c <= T/2 + c/2`,
+     *   and `a <= T/2` as the middle lies in `c`. Either way the bigger half is at most `T/2 + R/2`.
+     * - The record that caused the split goes into one half: at most `T/2 + R/2 + R <= U/2 + 3R/2`, which is at most
+     *   `U` exactly when `R <= U/3`. For 4 KB: 2020 + 673 + 1346 = 4039 <= 4040.
+     * - An internal node moves `c` itself up, leaving halves of at most `T/2` each; the downlink coming in (`<= R`)
+     *   fits with room to spare.
+     *
+     * Neither half is empty. A split forced by bytes has `T > U - R >= 2R`: at least three records, so the middle
+     * can't lie in the first or the last one alone. A split forced by count with fewer bytes (`T < 2R`) leaves
+     * `T + R < 3R <= U`: the new record fits whichever way the node is cut.
+     *
+     * A key is checked twice: as the leaf record (key, value), and as an internal node's entry (key, page id) - a split
+     * can promote any key, and a value under 8 bytes makes the second the bigger one.
+     * */
+    private val maxRecordSpace: Int = (indexConfig.pageSize - SlottedPage.HEADER_SIZE) / RECORD_SHARES_OF_PAGE
+
+    /** Refuses ([key], [value]) before anything changes if it, or [key] as a downlink, is over [maxRecordSpace]. */
+    private fun requireRecordFits(key: ByteArray, value: ByteArray) {
+        val leafRecordSpace = SlottedPage.getRequiredSpace(key, value)
+        val downlinkSpace = SlottedPage.getRequiredSpace(key, ByteArray(Long.SIZE_BYTES))
+        requireOrThrow(leafRecordSpace <= maxRecordSpace && downlinkSpace <= maxRecordSpace) {
+            IndexException(
+                ErrorCode.RECORD_TOO_LARGE,
+                EngineErrorDetail(
+                    reason = "A record takes $leafRecordSpace bytes, and its key $downlinkSpace bytes in an internal " +
+                        "node; at most $maxRecordSpace bytes fit, a third of a page",
+                ),
+            )
+        }
     }
 
     /**
@@ -75,9 +117,11 @@ class BTree(
      * @param key Already-serialized key bytes (the caller — [database.Table] via an `IndexHandle`'s
      *   `keySerializer` — owns domain <-> byte conversion; this class is byte-only).
      * @param value Already-serialized value bytes.
+     * @throws IndexException [ErrorCode.RECORD_TOO_LARGE] if the record is over [maxRecordSpace]; nothing is stored.
      * @see split
      */
     fun insert(key: ByteArray, value: ByteArray) {
+        requireRecordFits(key, value)
         while (true) {
             try {
                 insertOnce(key, value)
@@ -122,7 +166,7 @@ class BTree(
                 writeLock.asWriteView { buffer ->
                     val page = SlottedPage(indexConfig, leafNodePageId, buffer)
                     val node = Node.from(indexConfig, page)
-                    checkOverflowAndSplitFirst(node, page, key, value, lockManager, traceNode)
+                    checkOverflowAndSplitFirst(node, key, value, lockManager, traceNode)
                 }
             } else {
                 val writeLock = storageManager.newPage(PageType.LEAF_NODE, lockManager.lockMode)
@@ -201,8 +245,11 @@ class BTree(
      * @param newKey Already-serialized bytes of the key to replace it with (same as [key] for a
      *   value-only update).
      * @param newValue Already-serialized bytes of the new value.
+     * @throws IndexException [ErrorCode.RECORD_TOO_LARGE] if the new record is over [maxRecordSpace]; the old one is
+     *   left as it was.
      */
     fun update(key: ByteArray, newKey: ByteArray, newValue: ByteArray) {
+        requireRecordFits(newKey, newValue)
         val traceNode: Stack<Triple<Long, Int, PageLock>> = Stack()
         LockManager(LockMode.WRITE).use { lockManager ->
             val (leafNodePageId, keyIdx, isExist) =
@@ -237,14 +284,13 @@ class BTree(
                         val node = Node.from(indexConfig, page)
                         page.deleteData(keyIdx)
                         if (isSameKey) {
-                            checkOverflowAndSplitFirst(node, page, newKey, newValue, lockManager, traceNode)
+                            checkOverflowAndSplitFirst(node, newKey, newValue, lockManager, traceNode)
                         } else {
                             // No separator update when the first key goes - see delete.
                             val insertSlot = node.search(newKey).first
                             if (0 < insertSlot && insertSlot < node.keyCount - 1) {
                                 checkOverflowAndSplitFirst(
                                     node,
-                                    page,
                                     newKey,
                                     newValue,
                                     lockManager,
@@ -382,14 +428,23 @@ class BTree(
 
     private fun checkOverflowAndSplitFirst(
         node: Node,
-        page: SlottedPage,
         key: ByteArray,
         value: ByteArray,
         lockManager: LockManager,
         traceNode: Stack<Triple<Long, Int, PageLock>>,
     ) {
         if (node.wouldOverflowWithCompaction(key, value)) {
-            val separatorKey = page.getData(node.promotionKeyIdx() + 1).first
+            // The key the split will hand up: the new right leaf's first key, so the record goes right from it on.
+            val separatorKey = checkNotNullOrThrow(node.promotionKey) {
+                IndexException(
+                    ErrorCode.TOO_FEW_RECORDS_TO_SPLIT,
+                    EngineErrorDetail(
+                        pageId = node.pageId,
+                        pageType = node.page.type,
+                        reason = "Leaf too small to split",
+                    ),
+                )
+            }
             try {
                 val currentLockSize = lockManager.size
                 split(traceNode, lockManager)
@@ -660,7 +715,7 @@ class BTree(
                                         ?: throw SiblingBusyException(oldSiblingPageId)
                                 }
                             val nodeSplitData: NodeSplitData
-                            val promotionKeyIdx = node.promotionKeyIdx()
+                            val promotionKeyIdx = node.promotionKeyIdx
                             val newLock =
                                 try {
                                     nodeSplitData = node.split(promotionKeyIdx)
@@ -694,7 +749,7 @@ class BTree(
                         }
 
                         is InternalNode -> {
-                            val promotionKeyIdx = node.promotionKeyIdx()
+                            val promotionKeyIdx = node.promotionKeyIdx
                             val nodeSplitData = node.split(promotionKeyIdx)
                             val newLock = storageManager.newPage(PageType.INTERNAL_NODE, lockManager.lockMode)
                             lockManager.push(newLock)
@@ -886,7 +941,7 @@ class BTree(
         val parentLock = lockManager.at(lockManager.size - 2)
         val isParentSafe = parentLock.asReadView { parentBuffer ->
             val parentNode = InternalNode(indexConfig, SlottedPage(indexConfig, parentLock.pageId, parentBuffer))
-            parentNode.isSafeNode(optMode, currentNode.promotionKey)
+            parentNode.isSafeNode(optMode) { currentNode.promotionKey }
         }
         if (isParentSafe) lockManager.releaseAncestor(parentLock)
     }
@@ -1107,4 +1162,14 @@ private class SiblingBusyException(val pageId: Long) : RuntimeException("sibling
     override fun fillInStackTrace(): Throwable = this
 }
 
-private data class Downlink(val slotIdx: Int, val key: ByteArray, val childPageId: Long)
+/**
+ * An entry a split couldn't put into its parent, carried up to be inserted once the parent has split too (#96-b): the
+ * parent had no room for it, so it goes into whichever half [slotIdx] falls in.
+ *
+ * Not a data class: nothing compares or copies one, and a data class would compare [key] by reference.
+ *
+ * @property slotIdx Where it goes in the parent, before the parent splits.
+ * @property key The split child's promotion key.
+ * @property childPageId The new right half of the split child.
+ */
+private class Downlink(val slotIdx: Int, val key: ByteArray, val childPageId: Long)

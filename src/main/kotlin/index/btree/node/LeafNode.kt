@@ -10,6 +10,10 @@ import util.ErrorCode
 import util.requireOrThrow
 
 class LeafNode(indexConfig: IndexConfig, page: SlottedPage) : Node(indexConfig, page) {
+    private companion object {
+        /** One record for each half: a leaf keeps every key, so a split doesn't use one up. */
+        const val MIN_RECORDS_TO_SPLIT = 2
+    }
 
     val next: Long
         get() = page.rightSiblingPageId
@@ -169,8 +173,23 @@ class LeafNode(indexConfig: IndexConfig, page: SlottedPage) : Node(indexConfig, 
             separatorFits(parentNode, separatorIdx, newSeparator)
     }
 
+    /** The right half's first key - copied up, not moved (see [split]). */
     override val promotionKey: ByteArray?
-        get() = keyView.getOrNull(promotionKeyIdx() + 1)
+        get() = if (keyCount < MIN_RECORDS_TO_SPLIT) null else keyView[promotionKeyIdx + 1]
+
+    /**
+     * The record the middle of the bytes falls in can't be cut in two, so it goes whole to the side that is lighter
+     * without it: kept on the left (cut after it) if the records before it weigh less than those after, sent right
+     * (cut before it) otherwise - a tie included. That's the cut leaving the bigger half smallest.
+     *
+     * It never leaves a half empty once there are [MIN_RECORDS_TO_SPLIT] records: cutting before the first record
+     * would need nothing after it, and cutting after the last, the records before it to weigh less than nothing.
+     * */
+    override val promotionKeyIdx: Int
+        get() {
+            val (midpointSlotId, bytesBefore, bytesAfter) = byteMidpoint
+            return if (bytesBefore < bytesAfter) midpointSlotId else midpointSlotId - 1
+        }
 
     /**
      * Whether, for latch crabbing, everything above this leaf can be let go once the descent has reached it: the

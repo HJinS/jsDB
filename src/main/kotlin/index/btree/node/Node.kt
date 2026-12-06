@@ -8,7 +8,6 @@ import storageEngine.page.SlottedPage
 import util.EngineErrorDetail
 import util.ErrorCode
 import util.PageType
-import kotlin.math.floor
 
 sealed class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
 
@@ -145,13 +144,55 @@ sealed class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
 
     abstract fun appendAllData(keys: List<ByteArray>, values: List<ByteArray>)
 
-    fun promotionKeyIdx() = floor(page.recordCount.toDouble() / 2.0).toInt()
+    /**
+     * Where a split cuts this node: the slot passed to `split`. Chosen by bytes, not by record count (#96-d), from
+     * [byteMidpoint] - each node type decides what to do with the record the middle falls in. Why one such split
+     * always makes room for the record coming in: `BTree.maxRecordSpace`, the limit that makes it so.
+     * */
+    abstract val promotionKeyIdx: Int
 
     /**
-     * The key this node would hand up to its parent if it split now - what `split(promotionKeyIdx())` promotes. The
+     * The record the middle of this node's bytes falls in, with the bytes on either side of it.
+     *
+     * @property slotId The first record whose running total of bytes reaches half the node's total.
+     * @property bytesBefore The bytes of the records before it.
+     * @property bytesAfter The bytes of the records after it.
+     * */
+    protected data class ByteMidpoint(val slotId: Int, val bytesBefore: Int, val bytesAfter: Int)
+
+    /** Bytes all of this node's records take in its page, slots included. */
+    private val usedSpace: Int
+        get() = page.recordBytes + SlottedPage.SLOT_SIZE * page.recordCount
+
+    /**
+     * Adds up the records' bytes from the first one and stops at the first record where the total reaches half.
+     * Doubling the running total instead of halving [usedSpace] keeps the comparison in integers.
+     *
+     * The running total ends at exactly [usedSpace], as both read the same slot lengths, so every node with a record
+     * has a midpoint. An empty one has nothing to split.
+     * */
+    protected val byteMidpoint: ByteMidpoint
+        get() {
+            val total = usedSpace
+            var runningTotal = 0
+            for (slotId in 0 until page.recordCount) {
+                val recordSpace = page.recordSpace(slotId)
+                runningTotal += recordSpace
+                if (2 * runningTotal >= total) {
+                    return ByteMidpoint(slotId, runningTotal - recordSpace, total - runningTotal)
+                }
+            }
+            throw IndexException(
+                ErrorCode.TOO_FEW_RECORDS_TO_SPLIT,
+                EngineErrorDetail(pageId = pageId, pageType = page.type, reason = "No record to split at"),
+            )
+        }
+
+    /**
+     * The key this node would hand up to its parent if it split now - what `split(promotionKeyIdx)` promotes. The
      * descent reads it to judge, before anything changes, whether the parent could take it (#96-c).
      *
-     * Null if there are too few records to split into two non-empty halves (a leaf needs 3), so nothing would go up.
+     * Null if there are too few records to split into two non-empty halves (a leaf needs 2), so nothing would go up.
      * A deletion or an update can reach such a node on the way down.
      * */
     abstract val promotionKey: ByteArray?
@@ -191,7 +232,7 @@ sealed class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
      * the right node's leftmost child (moved out of the page header into a slot).
      * */
     fun fitsInOnePageWith(sibling: Node, parentNode: InternalNode, keyIdx: Int): Boolean {
-        val siblingRecords = sibling.page.recordBytes + SlottedPage.SLOT_SIZE * sibling.page.recordCount
+        val siblingRecords = sibling.usedSpace
         val pulledDown = if (isLeaf) {
             0
         } else {

@@ -116,7 +116,22 @@ class InternalNodeSafetyTest :
             ).forEach { case ->
                 `when`(case.description) {
                     then("isSafeNode is ${case.isSafe}") {
-                        case.node().isSafeNode(case.mode, case.childPromotionKey) shouldBe case.isSafe
+                        case.node().isSafeNode(case.mode) { case.childPromotionKey } shouldBe case.isSafe
+                    }
+                }
+            }
+
+            // Finding the child's key scans its records, so it's left alone where the answer doesn't depend on it.
+            fun keyNeverRead(): ByteArray? = error("the child's promotion key was read")
+
+            listOf(
+                Case("DELETE", ::withSurplus, BTreeOptMode.DELETE, null, true),
+                Case("SELECT", ::withoutSurplus, BTreeOptMode.SELECT, null, true),
+                Case("UPDATE with no key to spare", ::withoutSurplus, BTreeOptMode.UPDATE, null, false),
+            ).forEach { case ->
+                `when`("${case.description}, where the child's key can't change the answer") {
+                    then("isSafeNode is ${case.isSafe} without reading it") {
+                        case.node().isSafeNode(case.mode, ::keyNeverRead) shouldBe case.isSafe
                     }
                 }
             }

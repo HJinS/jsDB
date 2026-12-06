@@ -85,8 +85,16 @@ class InternalNode(
         }
     }
 
+    /** The key at the cut itself - moved up, so neither half keeps it (see [split]). */
     override val promotionKey: ByteArray?
-        get() = keyView.getOrNull(promotionKeyIdx())
+        get() = if (keyCount == 0) null else keyView[promotionKeyIdx]
+
+    /**
+     * The key the middle of the bytes falls in goes up. Taking it out leaves the keys before it and the keys after
+     * it, neither more than half the bytes - nothing to choose, unlike [LeafNode.promotionKeyIdx].
+     * */
+    override val promotionKeyIdx: Int
+        get() = byteMidpoint.slotId
 
     /**
      * Whether this node can take in a downlink for a child: [key] paired with the child's page id. A split checks it
@@ -99,20 +107,23 @@ class InternalNode(
      * Whether, for latch crabbing, everything above this node can be let go. Judged from below, once the descent holds
      * the child it goes into next (#96-c): what this node may have to take in is that child's [promotionKey], not the
      * leaf's record, and that's only known after reading the child.
-     * - INSERT: the child's [childPromotionKey] fits here ([canTakeDownlink]), so a split stops at this node - or the
-     *   child has none ([Node.promotionKey] is null), being too small to split.
+     * - INSERT: the child's promotion key fits here ([canTakeDownlink]), so a split stops at this node - or the child
+     *   has none ([Node.promotionKey] is null), being too small to split.
      * - DELETE: an entry can go without underflowing ([hasSurplusKey]).
      * - UPDATE: both, as for [LeafNode.isSafeNode].
      * - SELECT: always - reads never change the tree.
+     *
+     * @param childPromotionKey Gives the child's [Node.promotionKey]. Only called when it matters - for INSERT, and
+     * for UPDATE once this node has a key to spare - as finding it scans the child's records.
      * */
-    fun isSafeNode(optMode: BTreeOptMode, childPromotionKey: ByteArray?): Boolean = when (optMode) {
+    fun isSafeNode(optMode: BTreeOptMode, childPromotionKey: () -> ByteArray?): Boolean = when (optMode) {
         BTreeOptMode.SELECT -> true
 
         BTreeOptMode.DELETE -> hasSurplusKey
 
         BTreeOptMode.INSERT, BTreeOptMode.UPDATE -> {
-            val takesChildSplit = childPromotionKey == null || canTakeDownlink(childPromotionKey)
-            takesChildSplit && (optMode == BTreeOptMode.INSERT || hasSurplusKey)
+            val isSafeFromUnderflow = optMode == BTreeOptMode.INSERT || hasSurplusKey
+            isSafeFromUnderflow && (childPromotionKey()?.let(::canTakeDownlink) ?: true)
         }
     }
 

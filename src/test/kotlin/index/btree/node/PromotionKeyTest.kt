@@ -44,20 +44,20 @@ class PromotionKeyTest :
         }
 
         given("a leaf") {
-            (3..10).forEach { count ->
+            (2..10).forEach { count ->
                 `when`("it holds $count records") {
                     then("its promotion key is the one its split hands up") {
                         val node = leaf(count)
                         val promotionKey = node.promotionKey
 
-                        val promoted = node.split(node.promotionKeyIdx()).promotionKey
+                        val promoted = node.split(node.promotionKeyIdx).promotionKey
 
                         promotionKey?.toList() shouldBe promoted.toList()
                     }
                 }
             }
 
-            (0..2).forEach { count ->
+            (0..1).forEach { count ->
                 `when`("it holds only $count records") {
                     then("it has no promotion key, being too small to split") {
                         leaf(count).promotionKey.shouldBeNull()
@@ -73,7 +73,7 @@ class PromotionKeyTest :
                         val node = internal(count)
                         val promotionKey = node.promotionKey
 
-                        val promoted = node.split(node.promotionKeyIdx()).promotionKey
+                        val promoted = node.split(node.promotionKeyIdx).promotionKey
 
                         promotionKey?.toList() shouldBe promoted.toList()
                     }

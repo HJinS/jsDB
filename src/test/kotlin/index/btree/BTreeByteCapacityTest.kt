@@ -3,10 +3,14 @@ package index.btree
 import config.IndexConfig
 import config.SimpleConfig
 import config.StorageConfig
+import exception.IndexException
 import helper.serializer.RowDataSerializerHelper
+import helper.shouldThrowCode
 import index.serializer.MultiColumnKeySerializer
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.matchers.ints.shouldBeLessThan
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.serializer
 import schema.ColumnType
@@ -18,6 +22,8 @@ import storageEngine.FreeSpaceManager
 import storageEngine.MetaPageManager
 import storageEngine.StorageManager
 import storageEngine.lru.FrameNodePolicy
+import storageEngine.page.SlottedPage
+import util.ErrorCode
 import util.INVALID_PAGE_ID
 import java.io.File
 import kotlin.random.Random
@@ -45,7 +51,8 @@ class BTreeByteCapacityTest :
 
         val seeds = 1..20
 
-        fun newTree(keyType: ColumnType, indexConfig: IndexConfig = IndexConfig()): TypedBTree<PaddedRef> {
+        /** A tree of raw bytes - for when a test needs records of an exact size. */
+        fun newRawTree(indexConfig: IndexConfig = IndexConfig()): BTree {
             val config = SimpleConfig(
                 StorageConfig(dbPath = "test-btree-byte-capacity-${Uuid.random()}.db", poolSize = 256),
                 indexConfig,
@@ -61,12 +68,14 @@ class BTreeByteCapacityTest :
                 )
             MetaPageManager(pool).initialize()
             val storage = StorageManager(FreeSpaceManager(pool), pool, config.indexConfig)
-            return TypedBTree(
-                BTree("test", "test table", storage, config.indexConfig, INVALID_PAGE_ID),
-                MultiColumnKeySerializer(IndexKeySchema(listOf(IndexColumn("v", keyType, false)))),
-                RowDataSerializerHelper(serializer<PaddedRef>()),
-            )
+            return BTree("test", "test table", storage, config.indexConfig, INVALID_PAGE_ID)
         }
+
+        fun newTree(keyType: ColumnType, indexConfig: IndexConfig = IndexConfig()): TypedBTree<PaddedRef> = TypedBTree(
+            newRawTree(indexConfig),
+            MultiColumnKeySerializer(IndexKeySchema(listOf(IndexColumn("v", keyType, false)))),
+            RowDataSerializerHelper(serializer<PaddedRef>()),
+        )
 
         fun TypedBTree<PaddedRef>.walk(direction: ScanDirection): List<Any?> =
             scan(null, direction, false).map { it.first.single() }
@@ -233,6 +242,113 @@ class BTreeByteCapacityTest :
                             tree.shouldHoldExactly(stayed + moved.sorted().map { it + MOVED_OFFSET })
                         }
                     }
+                }
+            }
+        }
+
+        given("records of up to about a third of a page") {
+            // #96-d: a leaf split by the middle of its record count can keep nearly all its bytes on one side, and
+            // the record that goes in next no longer fits there.
+            `when`("three records of 1250 bytes and a small one fill a leaf, and one of 400 goes in left of them") {
+                then("the split leaves it room, and every key is there") {
+                    // By count, records 0, 2 and 4 would all stay left (about 3800 bytes) and 1 would go there too.
+                    val tree = newTree(ColumnType.INT)
+                    listOf(0, 2, 4).forEach { tree.insert(listOf(it), PaddedRef(it, "z".repeat(1250))) }
+                    tree.insert(listOf(6), PaddedRef(6))
+
+                    tree.insert(listOf(1), PaddedRef(1, "y".repeat(400)))
+
+                    tree.shouldHoldExactly(listOf(0, 1, 2, 4, 6))
+                }
+            }
+
+            `when`("3000 of random sizes are inserted in random order, and most are deleted again") {
+                then("every split leaves room for the record that goes in, and the rest are all still there") {
+                    for (seed in seeds.take(5)) {
+                        withClue("seed $seed") {
+                            val tree = newTree(ColumnType.INT)
+                            val random = Random(seed)
+                            (0 until 3000).shuffled(random).forEach {
+                                tree.insert(listOf(it), PaddedRef(it, "z".repeat(random.nextInt(0, 1250))))
+                            }
+                            val deleted = (0 until 3000).shuffled(random).take(2800).toSet()
+                            deleted.forEach { tree.delete(listOf(it)) }
+                            tree.shouldHoldExactly((0 until 3000).filterNot { it in deleted })
+                        }
+                    }
+                }
+            }
+        }
+
+        given("the record size limit: a third of what a page holds") {
+            // #96-d: a split in the middle of a node's bytes leaves the bigger half at most half a record past half
+            // the page, so a record of up to a third of a page always fits in either half. A record's size is what
+            // it takes in a page, slot included - and its key also has to fit an internal node, next to a page id.
+            val limit = (IndexConfig().pageSize - SlottedPage.HEADER_SIZE) / 3
+            val pageIdBytes = ByteArray(Long.SIZE_BYTES)
+            val smallKey = ByteArray(10) { 1 }
+
+            /** A value that makes ([smallKey], value) take exactly [size] bytes: 10-byte key, 2-byte value length. */
+            fun valueTaking(size: Int) = ByteArray(size - (1 + 10 + 2 + SlottedPage.SLOT_SIZE)) { 7 }
+
+            `when`("a record takes exactly the limit") {
+                then("it is stored") {
+                    val tree = newRawTree()
+                    val value = valueTaking(limit)
+                    SlottedPage.getRequiredSpace(smallKey, value) shouldBe limit
+
+                    tree.insert(smallKey, value)
+
+                    tree.search(smallKey)?.toList() shouldBe value.toList()
+                }
+            }
+
+            `when`("a record takes one byte more") {
+                then("it is refused, and nothing is stored") {
+                    val tree = newRawTree()
+                    val value = valueTaking(limit + 1)
+
+                    shouldThrowCode<IndexException>(ErrorCode.RECORD_TOO_LARGE) { tree.insert(smallKey, value) }
+
+                    tree.search(smallKey).shouldBeNull()
+                }
+            }
+
+            `when`("a key would take exactly the limit in an internal node, next to a page id") {
+                then("it is stored") {
+                    val tree = newRawTree()
+                    val key = ByteArray(limit - (2 + 1 + Long.SIZE_BYTES + SlottedPage.SLOT_SIZE)) { 1 }
+                    SlottedPage.getRequiredSpace(key, pageIdBytes) shouldBe limit
+
+                    tree.insert(key, ByteArray(0))
+
+                    tree.search(key)?.toList() shouldBe emptyList()
+                }
+            }
+
+            `when`("a key would take one byte more in an internal node, though its leaf record fits") {
+                then("it is refused: a split could promote it") {
+                    val tree = newRawTree()
+                    val key = ByteArray(limit + 1 - (2 + 1 + Long.SIZE_BYTES + SlottedPage.SLOT_SIZE)) { 1 }
+                    SlottedPage.getRequiredSpace(key, ByteArray(0)) shouldBeLessThan limit
+
+                    shouldThrowCode<IndexException>(ErrorCode.RECORD_TOO_LARGE) { tree.insert(key, ByteArray(0)) }
+
+                    tree.search(key).shouldBeNull()
+                }
+            }
+
+            `when`("an update would make a record one byte too big") {
+                then("it is refused, and the old value is still there") {
+                    val tree = newRawTree()
+                    val oldValue = ByteArray(3) { 5 }
+                    tree.insert(smallKey, oldValue)
+
+                    shouldThrowCode<IndexException>(ErrorCode.RECORD_TOO_LARGE) {
+                        tree.update(smallKey, smallKey, valueTaking(limit + 1))
+                    }
+
+                    tree.search(smallKey)?.toList() shouldBe oldValue.toList()
                 }
             }
         }
