@@ -29,6 +29,7 @@ private const val MOVED_OFFSET = 100_000
  * #96: whether a node splits, or lends a record, is decided by key count (`maxKeys`), but what fits in a page is
  * bytes. With big values or big keys the two disagree, and the step that moves a record throws PAGE_FULL halfway:
  * - a redistribute took a record out of the sibling, then failed to put it in this node - the key was gone;
+ * - a split put the promoted key into a parent that had room by count but not by bytes.
  *
  * Every case here runs single-threaded and only checks that nothing throws and every key is still there, in order.
  */
@@ -71,6 +72,9 @@ class BTreeByteCapacityTest :
             withClue("backward walk") { walk(ScanDirection.BACKWARD) shouldBe expected.reversed() }
         }
 
+        /** A key of about 110 bytes: about 30 fit in a 4 KB internal node, though `maxKeys` is 64. */
+        fun bigKey(i: Int) = "%05d".format(i) + "k".repeat(105)
+
         given("leaves of values from 0 to 200 bytes") {
             `when`("most of them are deleted in random order") {
                 then("every redistribute fits or is skipped, and the rest are all still there") {
@@ -107,6 +111,42 @@ class BTreeByteCapacityTest :
                             }
                             val stayed = (0 until 4000).filterNot { it in moved }
                             tree.shouldHoldExactly(stayed + moved.sorted().map { it + MOVED_OFFSET })
+                        }
+                    }
+                }
+            }
+        }
+
+        given("keys of about 110 bytes") {
+            // In ascending order a split node is always its parent's last child, so the promoted entry goes into the
+            // parent's right half once the parent splits too; in descending order it's always the first child - the
+            // left half.
+            `when`("4000 of them are inserted in ascending order") {
+                then("internal nodes split by bytes before they overflow, and every key is there") {
+                    val tree = newTree(ColumnType.STRING)
+                    (0 until 4000).forEach { tree.insert(listOf(bigKey(it)), PaddedRef(it)) }
+                    tree.shouldHoldExactly((0 until 4000).map(::bigKey))
+                }
+            }
+
+            `when`("4000 of them are inserted in descending order") {
+                then("internal nodes split by bytes before they overflow, and every key is there") {
+                    val tree = newTree(ColumnType.STRING)
+                    (0 until 4000).reversed().forEach { tree.insert(listOf(bigKey(it)), PaddedRef(it)) }
+                    tree.shouldHoldExactly((0 until 4000).map(::bigKey))
+                }
+            }
+
+            `when`("they are inserted in random order and most are deleted again") {
+                then("splits and internal redistributes all fit, and the rest are all still there") {
+                    for (seed in seeds.take(5)) {
+                        withClue("seed $seed") {
+                            val tree = newTree(ColumnType.STRING)
+                            val random = Random(seed)
+                            (0 until 4000).shuffled(random).forEach { tree.insert(listOf(bigKey(it)), PaddedRef(it)) }
+                            val deleted = (0 until 4000).shuffled(random).take(3800).toSet()
+                            deleted.forEach { tree.delete(listOf(bigKey(it))) }
+                            tree.shouldHoldExactly((0 until 4000).filterNot { it in deleted }.map(::bigKey))
                         }
                     }
                 }

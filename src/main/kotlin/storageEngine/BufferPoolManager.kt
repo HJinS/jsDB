@@ -10,6 +10,7 @@ import util.EngineErrorDetail
 import util.ErrorCode
 import util.INVALID_PAGE_ID
 import util.LockMode
+import util.checkNotNullOrThrow
 import java.util.concurrent.locks.ReentrantLock
 
 /**
@@ -66,7 +67,12 @@ class BufferPoolManager(
      * hard reset would wipe that out too.
      */
     fun fetchPage(pageId: Long, lockMode: LockMode): PageLock =
-        checkNotNull(fetch(pageId, lockMode, wait = true)) { "fetch never gives up when it may wait" }
+        checkNotNullOrThrow(fetch(pageId, lockMode, wait = true)) {
+            StorageEngineException(
+                ErrorCode.UNEXPECTED,
+                EngineErrorDetail(pageId = pageId, reason = "fetch gave up although it was allowed to wait"),
+            )
+        }
 
     /**
      * Like [fetchPage], but never waits for another thread's latch: returns null instead, leaving

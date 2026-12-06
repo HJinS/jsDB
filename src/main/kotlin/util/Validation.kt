@@ -18,3 +18,12 @@ inline fun requireOrThrow(value: Boolean, lazyException: () -> Exception) {
     }
     if (!value) throw lazyException()
 }
+
+@OptIn(ExperimentalContracts::class)
+inline fun <T : Any> checkNotNullOrThrow(value: T?, lazyException: () -> Exception): T {
+    contract {
+        returns() implies (value != null)
+    }
+    if (value == null) throw lazyException()
+    return value
+}

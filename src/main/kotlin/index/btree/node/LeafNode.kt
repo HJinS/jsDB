@@ -18,16 +18,14 @@ class LeafNode(indexConfig: IndexConfig, page: SlottedPage) : Node(indexConfig, 
      * Unlike [InternalNode.split], the promotion key is **copied**, not moved: B+Tree leaves must
      * hold every actual key, so it stays as the new (right) node's first key while also being
      * handed up to the parent as the separator (see BUG-030 in `history/bugs/`).
-     * - PromotionKey: floor(len / 2)
      * - Key separation: [0, promotionKeyIdx], [promotionKeyIdx+1, len-1]
      * - Value separation: [0, promotionKeyIdx], [promotionKeyIdx+1, len-1]
      *
+     * @param promotionKeyIdx The last slot that stays in this node, chosen by the caller (usually [promotionKeyIdx]).
      * @see splitData
-     * @see promotionKeyIdx
      * @return [NodeSplitData] holding the right node's split keys/values and the promotion key.
      * */
-    fun split(): NodeSplitData {
-        val promotionKeyIdx = promotionKeyIdx()
+    fun split(promotionKeyIdx: Int): NodeSplitData {
         val (splitKeys, splitValues) = splitData(promotionKeyIdx)
         val promotionKey = splitKeys.first()
         return NodeSplitData(

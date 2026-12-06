@@ -39,19 +39,18 @@ class InternalNode(
 
     /**
      * Split the internal node into 2 pieces.
-     * - PromotionKey: floor(len / 2)
      * - PromotionKey goes to parent node.
      * - len: total count of key.
      * - Key separation: [0, promotionKey-1], [promotionKey+1, len-1]
      * - Children separation: [0, promotionKey], [promotionKey+1, len]
      *
+     * @param promotionKeyIdx Where to split, chosen by the caller (usually [promotionKeyIdx]) - the caller needs the
+     * same index to tell which half each child ends up in.
      * @see splitData
      * @see NodeSplitData
-     * @see promotionKeyIdx
      * @return key, value for a new node.
      * */
-    fun split(): NodeSplitData {
-        val promotionKeyIdx = promotionKeyIdx()
+    fun split(promotionKeyIdx: Int): NodeSplitData {
         val (promotionKey, leftMostChildPageId) = page.getData(promotionKeyIdx)
         val leftMostChildPageIdDecoded = valueSerializer.deserialize(leftMostChildPageId)
         val (splitKeyList, splitChildrenId) = splitData(promotionKeyIdx)

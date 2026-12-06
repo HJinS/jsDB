@@ -10,7 +10,7 @@ import util.ErrorCode
 import util.PageType
 import kotlin.math.floor
 
-abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
+sealed class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
 
     companion object {
         /** An internal node's value: the child's page id. */
@@ -218,6 +218,9 @@ abstract class Node(val indexConfig: IndexConfig, val page: SlottedPage) {
 
     fun wouldOverflow(key: ByteArray, value: ByteArray) =
         page.freeSpace < SlottedPage.getRequiredSpace(key, value) || keyCount >= indexConfig.maxKeys
+
+    fun wouldOverflowWithCompaction(key: ByteArray, value: ByteArray) =
+        page.freeSpaceAfterCompaction < SlottedPage.getRequiredSpace(key, value) || keyCount >= indexConfig.maxKeys
 
     /**
      * Whether [merge] with [sibling] fits in one page (#89). Underflow and merge go by key count, but a few big

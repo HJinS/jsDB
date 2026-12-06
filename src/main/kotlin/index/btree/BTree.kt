@@ -18,6 +18,7 @@ import util.ErrorCode
 import util.INVALID_PAGE_ID
 import util.LockMode
 import util.PageType
+import util.checkNotNullOrThrow
 import util.requireOrThrow
 import java.util.Arrays
 import java.util.EmptyStackException
@@ -398,8 +399,7 @@ class BTree(
                 if (Arrays.compareUnsigned(key, separatorKey) >= 0) {
                     val rightLeafPageLock = lockManager.at(currentLockSize)
                     rightLeafPageLock.asWriteView { rightLeafBuffer ->
-                        val rightPage =
-                            SlottedPage(indexConfig, rightLeafPageLock.pageId, rightLeafBuffer)
+                        val rightPage = SlottedPage(indexConfig, rightLeafPageLock.pageId, rightLeafBuffer)
                         val rightNode = Node.from(indexConfig, rightPage) as LeafNode
                         rightNode.insert(key, value)
                     }
@@ -615,6 +615,7 @@ class BTree(
      */
     private fun split(traceNode: Stack<Triple<Long, Int, PageLock>>, lockManager: LockManager) {
         var continueLoop = true
+        var pendingDownlink: Downlink? = null
         while (traceNode.isNotEmpty() && continueLoop) {
             val (currentPageId, currentSlotIdx, currentPageLock) =
                 try {
@@ -643,19 +644,11 @@ class BTree(
 
             currentPageLock.asWriteView { buffer ->
                 val page = SlottedPage(indexConfig, currentPageId, buffer)
-                val node = Node.from(indexConfig, page)
 
-                // InternalNode: only split if it actually overflowed after receiving the promotion
-                // key
-                // TODO(#96-b): by then it's too late - the insertAt below already threw PAGE_FULL if the promoted key
-                //  didn't fit by bytes. Decide on the split *before* inserting into it.
-                if (node is InternalNode && !node.isOverflow) {
-                    continueLoop = false
-                    return@asWriteView
-                }
-
+                // Every round splits the node it pops: the leaf because it's full, an internal node because the
+                // downlink carried up from the round before didn't fit in it (#96).
                 val nodeSplitData =
-                    when (node) {
+                    when (val node = Node.from(indexConfig, page)) {
                         is LeafNode -> {
                             // The new leaf goes between node and its old right neighbour, whose left link has to
                             // move to the new leaf too (#78). Waiting for it while holding node deadlocks with a
@@ -670,9 +663,10 @@ class BTree(
                                         ?: throw SiblingBusyException(oldSiblingPageId)
                                 }
                             val nodeSplitData: NodeSplitData
+                            val promotionKeyIdx = node.promotionKeyIdx()
                             val newLock =
                                 try {
-                                    nodeSplitData = node.split()
+                                    nodeSplitData = node.split(promotionKeyIdx)
                                     storageManager.newPage(PageType.LEAF_NODE, lockManager.lockMode)
                                 } catch (e: Exception) {
                                     oldSiblingLock?.close() // not pushed yet, so nothing else would release it
@@ -703,10 +697,31 @@ class BTree(
                         }
 
                         is InternalNode -> {
-                            val nodeSplitData = node.split()
-                            val newLock =
-                                storageManager.newPage(PageType.INTERNAL_NODE, lockManager.lockMode)
+                            val promotionKeyIdx = node.promotionKeyIdx()
+                            val nodeSplitData = node.split(promotionKeyIdx)
+                            val newLock = storageManager.newPage(PageType.INTERNAL_NODE, lockManager.lockMode)
                             lockManager.push(newLock)
+                            checkNotNullOrThrow(pendingDownlink) {
+                                IndexException(
+                                    ErrorCode.INVALID_TRACE_STACK,
+                                    EngineErrorDetail(
+                                        pageId = currentPageId,
+                                        reason = "An internal node is only split to make room for its child's " +
+                                            "downlink, but none was carried up to it.",
+                                    ),
+                                )
+                            }
+                            // The downlink goes next to the child it came from. Children up to promotionKeyIdx stay
+                            // on the left, numbered as before; the rest move right, which counts from 0 again.
+                            val key = pendingDownlink.key
+                            val childPageId = pageIDSerializer.serialize(pendingDownlink.childPageId)
+                            if (pendingDownlink.slotIdx <= promotionKeyIdx) {
+                                node.insertAt(pendingDownlink.slotIdx, key, childPageId)
+                            } else {
+                                val rightSlotIdx = pendingDownlink.slotIdx - promotionKeyIdx - 1
+                                nodeSplitData.splitKeys.add(rightSlotIdx, key)
+                                nodeSplitData.splitValues.add(rightSlotIdx, childPageId)
+                            }
                             newLock.asWriteView { newBuffer ->
                                 newPageId = newLock.pageId
                                 val newPage = SlottedPage(indexConfig, newPageId, newBuffer)
@@ -718,16 +733,6 @@ class BTree(
                                 )
                                 nodeSplitData
                             }
-                        }
-
-                        else -> {
-                            throw IndexException(
-                                ErrorCode.INVALID_NODE_TYPE,
-                                EngineErrorDetail(
-                                    pageType = node.page.type,
-                                    reason = "Invalid node type",
-                                ),
-                            )
                         }
                     }
                 if (traceNode.isEmpty()) {
@@ -746,17 +751,39 @@ class BTree(
                     }
                 } else {
                     val parentPageId = traceNode.peek().first
-                    val rootPageLock = traceNode.peek().third
-                    rootPageLock.asWriteView { rootBuffer ->
-                        val parentPage = SlottedPage(indexConfig, parentPageId, rootBuffer)
-                        val parentNode = Node.from(indexConfig, parentPage) as InternalNode
-                        // TODO(#96-b): inserts first, checks (by count) on the next round. A big promoted key throws
-                        //  PAGE_FULL here, after this node has already been split.
-                        parentNode.insertAt(
-                            currentSlotIdx,
-                            nodeSplitData.promotionKey,
-                            pageIDSerializer.serialize(newPageId),
+                    val parentPageLock = traceNode.peek().third
+                    // The descent let go of every ancestor above a node it judged safe, but the trace still holds
+                    // those locks, closed. Writing through one would write to an unpinned frame.
+                    requireOrThrow(parentPageLock.isWriteLocked) {
+                        IndexException(
+                            ErrorCode.INVALID_TRACE_OBJECT,
+                            EngineErrorDetail(
+                                pageId = parentPageId,
+                                reason = "The parent's lock was released on the way down, but this split has to " +
+                                    "change the parent.",
+                            ),
                         )
+                    }
+                    parentPageLock.asWriteView { parentBuffer ->
+                        val parentPage = SlottedPage(indexConfig, parentPageId, parentBuffer)
+                        val parentNode = Node.from(indexConfig, parentPage) as InternalNode
+                        // Checked before inserting (#96): a page can't hold more than fits, not even for a moment, so
+                        // a downlink that doesn't fit is carried up instead and the parent splits next round.
+                        val downlinkFits =
+                            !parentNode.wouldOverflowWithCompaction(
+                                nodeSplitData.promotionKey,
+                                ByteArray(Long.SIZE_BYTES),
+                            )
+                        if (downlinkFits) {
+                            parentNode.insertAt(
+                                currentSlotIdx,
+                                nodeSplitData.promotionKey,
+                                pageIDSerializer.serialize(newPageId),
+                            )
+                            continueLoop = false
+                        } else {
+                            pendingDownlink = Downlink(currentSlotIdx, nodeSplitData.promotionKey, newPageId)
+                        }
                     }
                 }
             }
@@ -1064,3 +1091,5 @@ private class SiblingBusyException(val pageId: Long) : RuntimeException("sibling
     // Thrown and caught on every contended split; the stack trace would never be looked at.
     override fun fillInStackTrace(): Throwable = this
 }
+
+private data class Downlink(val slotIdx: Int, val key: ByteArray, val childPageId: Long)
