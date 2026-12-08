@@ -165,9 +165,8 @@ class BTree(
                     lockManager,
                     BTreeOptMode.INSERT,
                 )
-            val writeLock = storageManager.fetchPage(leafNodePageId, lockManager.lockMode)
-            lockManager.push(writeLock)
-            writeLock.asWriteView { buffer ->
+            val leafLock = lockManager.last
+            leafLock.asWriteView { buffer ->
                 val page = SlottedPage(indexConfig, leafNodePageId, buffer)
                 val node = Node.from(indexConfig, page)
                 checkOverflowAndSplitFirst(node, key, value, lockManager, traceNode)
