@@ -31,7 +31,7 @@
 
 | 주제 | 내용 | 문서 |
 |---|---|---|
-| **B+Tree 동시성** | Latch Crabbing. 쓰기는 자식이 안전하면 조상 잠금을 풉니다. 쓰기는 형제 리프 잠금을 기다리지 않고 시도만 하며(반대 방향으로 도는 `Cursor`와의 교착 방지), 재조정은 위쪽 잠금을 다시 잡지 않습니다. split·merge·redistribute는 키 개수와 바이트 크기를 함께 확인합니다. | [latch crabbing](./docs/index/btree-latch-crabbing.md) |
+| **B+Tree 동시성** | Latch Crabbing. 쓰기는 자식이 안전하면 조상 잠금을 풉니다. 쓰기는 형제 리프 잠금을 기다리지 않고 시도만 하며(반대 방향으로 도는 `Cursor`와의 교착 방지), 재조정은 위쪽 잠금을 다시 잡지 않습니다. 루트는 잠근 뒤 그대로인지 다시 확인하고, 빈 트리의 첫 루트는 compare-and-set으로 한 번만 만듭니다. split·merge·redistribute는 키 개수와 바이트 크기를 함께 확인합니다. | [latch crabbing](./docs/index/btree-latch-crabbing.md) |
 | **키 인코딩** | 복합 키를 `memcmp`로 비교할 수 있는 바이트로 인코딩합니다(InnoDB 방식). ASC/DESC, NULL 정렬 위치가 인코딩 단계에서 끝나서 B+Tree는 바이트만 비교합니다. | [encoding](./docs/encoding/key-value-encoding.md), [KEY-ENCODING-STORY](./history/KEY-ENCODING-STORY.md) |
 | **범위 / prefix 검색** | 범위 검색과 prefix 검색을 같은 "정렬된 바이트 구간"으로 다룹니다. 양방향 `Cursor`가 리프의 형제 링크를 따라 이동합니다. | [range scan](./docs/index/range-scan-design.md) |
 | **버퍼 풀** | InnoDB의 Midpoint Insertion LRU(young/old 구간)로 풀스캔이 캐시를 오염시키는 걸 막습니다. 전역 latch 하나와 프레임별 읽기·쓰기 잠금으로 페이지 단위 동시 접근을 허용합니다. | [buffer pool](./docs/buffer-pool/buffer-pool-manager.md) |
@@ -99,7 +99,6 @@ flowchart TD
 | [#67](https://github.com/HJinS/jsDB/issues/67) | TCP 서버: Executor를 감싸 SQL 요청을 받고 결과를 돌려줌 |
 | [#68](https://github.com/HJinS/jsDB/issues/68) | CLI 클라이언트: 터미널 REPL, 결과를 표로 출력 |
 | [#70](https://github.com/HJinS/jsDB/issues/70) | `Table` / `DataBase` 통합 테스트: 실제 `BTree`·`Cursor`·잠금으로 검증 |
-| [#92](https://github.com/HJinS/jsDB/issues/92) | 버그: 루트 split 도중 옛 루트로 내려간 읽기·쓰기가 키를 놓칠 수 있음 |
 | [#95](https://github.com/HJinS/jsDB/issues/95) | 버그: merge가 지우는 페이지를 다른 스레드가 pin하고 있으면 드물게 `PAGE_IN_USE` |
 
 ## 범위와 알려진 한계
@@ -115,7 +114,7 @@ flowchart TD
 - **인덱스 선택:** 인덱스 하나로 좁힐 수 있는 조건은 "equality 컬럼들 + range 컬럼 최대 1개"입니다. 나머지 조건은 Planner가 `Filter`로, 인덱스 순서로 나오지 않는 `ORDER BY`(컬럼마다 방향이 섞인 경우 포함)는 `Sort`로 처리합니다.
 - **레코드 크기 상한:** 인덱스 레코드 하나는 페이지에서 레코드가 쓸 수 있는 공간의 1/3까지입니다(4 KB 페이지에서 1346바이트, 슬롯 포함). 넘으면 `RECORD_TOO_LARGE`로 거부합니다. overflow 페이지는 없습니다([#96](https://github.com/HJinS/jsDB/issues/96)).
 - **B-tree 높이는 줄지 않습니다:** 루트 페이지를 지우지 않으므로, 키를 거의 다 지워도 가장 높았을 때의 높이가 남습니다([#99](https://github.com/HJinS/jsDB/issues/99)).
-- **알려진 동시성 버그:** [#92](https://github.com/HJinS/jsDB/issues/92), [#95](https://github.com/HJinS/jsDB/issues/95) (위 [남은 작업](#남은-작업) 참고).
+- **알려진 동시성 버그:** [#95](https://github.com/HJinS/jsDB/issues/95) (위 [남은 작업](#남은-작업) 참고).
 - **카탈로그 조회:** `CatalogManager.getIndexes`는 index catalog 전체를 훑습니다.
 
 ## 시작하기
