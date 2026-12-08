@@ -23,6 +23,7 @@ import util.requireOrThrow
 import java.util.Arrays
 import java.util.EmptyStackException
 import java.util.Stack
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.collections.ArrayDeque
 
 val logger = KotlinLogging.logger {}
@@ -43,8 +44,8 @@ val logger = KotlinLogging.logger {}
  *   built on.
  * @property indexConfig Index/page sizing configuration (e.g. `maxKeys`, `pageSize`).
  * @property rootPageId Page id of the current root node, or [INVALID_PAGE_ID] for a tree that has no pages yet (or
- *   was dropped). Only a root split changes it: deletes never shrink the tree, so a tree emptied by deletes keeps an
- *   empty leaf as its root (#99). See [changeRootPageId].
+ *   was dropped). Only the first insert, a root split and [destroy] change it: deletes never shrink the tree, so a
+ *   tree emptied by deletes keeps an empty leaf as its root (#99). See [changeRootPageId].
  * @property onRootChanged Callback invoked whenever [rootPageId] changes, so the owner (typically
  *   `CatalogManager`) can persist the new root id.
  * @constructor Wraps an existing (possibly empty) tree rooted at [rootPageId]; does not create any
@@ -55,10 +56,13 @@ class BTree(
     val targetTable: String,
     private val storageManager: StorageManager,
     private val indexConfig: IndexConfig,
-    // Volatile: one BTree per index is shared by every Table on it (#90), so other threads read the root changes.
-    @Volatile private var rootPageId: Long,
+    rootPageId: Long,
     private val onRootChanged: ((Long) -> Unit)? = null,
 ) {
+    // One BTree per index is shared by every Table on it (#90), so other threads read the root changes. Atomic so
+    // the first root is set only once, by compare-and-set (#92).
+    private val rootPageId = AtomicLong(rootPageId)
+
     companion object {
         private val pageIDSerializer: PageIDSerializer = PageIDSerializer()
 
@@ -151,33 +155,21 @@ class BTree(
     /** One attempt at [insert], on fresh locks; throws [SiblingBusyException] if a split has to give up. */
     private fun insertOnce(key: ByteArray, value: ByteArray) {
         val traceNode: Stack<Triple<Long, Int, PageLock>> = Stack<Triple<Long, Int, PageLock>>()
+        createRootIfEmpty()
         LockManager(LockMode.WRITE).use { lockManager ->
-            if (rootPageId != INVALID_PAGE_ID) {
-                val (leafNodePageId, _, _) =
-                    searchLeafNode(
-                        key,
-                        value,
-                        traceNode,
-                        lockManager,
-                        BTreeOptMode.INSERT,
-                    )
-                val writeLock = storageManager.fetchPage(leafNodePageId, lockManager.lockMode)
-                lockManager.push(writeLock)
-                writeLock.asWriteView { buffer ->
-                    val page = SlottedPage(indexConfig, leafNodePageId, buffer)
-                    val node = Node.from(indexConfig, page)
-                    checkOverflowAndSplitFirst(node, key, value, lockManager, traceNode)
-                }
-            } else {
-                val writeLock = storageManager.newPage(PageType.LEAF_NODE, lockManager.lockMode)
-                changeRootPageId(writeLock.pageId)
-                lockManager.push(writeLock)
-
-                writeLock.asWriteView { buffer ->
-                    val newPage = SlottedPage(indexConfig, rootPageId, buffer)
-                    val newNode = LeafNode(indexConfig, newPage)
-                    newNode.insertAt(0, key, value)
-                }
+            val (leafNodePageId, _, _) =
+                searchLeafNode(
+                    key,
+                    value,
+                    traceNode,
+                    lockManager,
+                    BTreeOptMode.INSERT,
+                )
+            val leafLock = lockManager.last
+            leafLock.asWriteView { buffer ->
+                val page = SlottedPage(indexConfig, leafNodePageId, buffer)
+                val node = Node.from(indexConfig, page)
+                checkOverflowAndSplitFirst(node, key, value, lockManager, traceNode)
             }
         }
     }
@@ -329,7 +321,7 @@ class BTree(
      * @param key Already-serialized key bytes.
      */
     fun search(key: ByteArray): ByteArray? {
-        if (rootPageId == INVALID_PAGE_ID) return null
+        if (rootPageId.get() == INVALID_PAGE_ID) return null
         val traceNode: Stack<Triple<Long, Int, PageLock>> = Stack<Triple<Long, Int, PageLock>>()
         val lockManager = LockManager(LockMode.READ)
         val (leafNodePageId, keyIdx, isExist) = searchLeafNode(key, null, traceNode, lockManager, BTreeOptMode.SELECT)
@@ -362,7 +354,7 @@ class BTree(
      *   all (false = no WHERE condition on that side — scan from the tree's own edge).
      */
     fun search(key: ByteArray?, direction: ScanDirection, boundGiven: Boolean): Cursor? {
-        if (rootPageId == INVALID_PAGE_ID) return null
+        if (rootPageId.get() == INVALID_PAGE_ID) return null
         val traceNode: Stack<Triple<Long, Int, PageLock>> = Stack<Triple<Long, Int, PageLock>>()
         val lockManager = LockManager(LockMode.READ)
         val searchPosition =
@@ -421,8 +413,8 @@ class BTree(
      * crabbing entirely.
      */
     fun destroy() {
-        if (rootPageId == INVALID_PAGE_ID) return
-        destroySubtree(rootPageId)
+        if (rootPageId.get() == INVALID_PAGE_ID) return
+        destroySubtree(rootPageId.get())
         changeRootPageId(INVALID_PAGE_ID)
     }
 
@@ -469,7 +461,7 @@ class BTree(
 
     /** A root leaf is never rebalanced: it has no siblings, and the root page is never freed - even when empty (#99). */
     private fun checkUnderflow(node: Node, leafNodePageId: Long): Boolean =
-        node.isUnderflow && leafNodePageId != rootPageId
+        node.isUnderflow && leafNodePageId != rootPageId.get()
 
     /**
      * Handle underflow by following steps.
@@ -878,20 +870,17 @@ class BTree(
         operationMode: BTreeOptMode,
         lowerBound: Boolean = false,
     ): Triple<Long, Int, Boolean> {
-        if (rootPageId == INVALID_PAGE_ID) {
-            throw IndexException(
-                ErrorCode.EMPTY_TREE,
-                EngineErrorDetail(
-                    reason =
-                    "Search function should be called when the tree is not empty. IndexName: $name TargetTableName: $targetTable",
-                ),
-            )
-        }
+        val rootPageLock = latchRoot(lockManager.lockMode) ?: throw IndexException(
+            ErrorCode.EMPTY_TREE,
+            EngineErrorDetail(
+                reason =
+                "Search function should be called when the tree is not empty. IndexName: $name TargetTableName: $targetTable",
+            ),
+        )
 
-        var pageIdCursor: Long = rootPageId
-        val rootPageLock = storageManager.fetchPage(pageIdCursor, lockManager.lockMode)
         lockManager.push(rootPageLock)
-        traceNode.push(Triple(rootPageId, -1, rootPageLock))
+        traceNode.push(Triple(rootPageLock.pageId, -1, rootPageLock))
+        var pageIdCursor: Long = rootPageLock.pageId
         while (true) {
             val currentLock = lockManager.last
             currentLock.asReadView { buffer ->
@@ -971,9 +960,10 @@ class BTree(
      * @return The left/right-most leaf page id, or null if the tree is empty.
      */
     private fun findExtremeLeafPageId(lockManager: LockManager, selectChild: (InternalNode) -> Long): Long? {
-        var pageIdCursor = if (rootPageId != INVALID_PAGE_ID) rootPageId else return null
+        val rootPageLock = latchRoot(lockManager.lockMode) ?: return null
+        var pageIdCursor = rootPageLock.pageId
         var isLeaf = false
-        lockManager.push(storageManager.fetchPage(pageIdCursor, lockManager.lockMode))
+        lockManager.push(rootPageLock)
         while (true) {
             val currentPageLock = lockManager.last
             val nextPageId = currentPageLock.asReadView { buffer ->
@@ -996,8 +986,48 @@ class BTree(
         return pageIdCursor
     }
 
+    /**
+     * Latches the root in [lockMode] and returns its lock, or null if the tree is empty (#92).
+     *
+     * [rootPageId] is read without a latch, so a root split can land between reading it and latching that page: the
+     * page latched is then the old root, now only the left half of the tree. A split changes [rootPageId] while it
+     * still holds the old root's write latch, so once that page is latched, a changed [rootPageId] is already visible.
+     * The root only grows (#99), so this retries at most once per root split that lands in between.
+     */
+    private fun latchRoot(lockMode: LockMode): PageLock? {
+        while (true) {
+            if (rootPageId.get() == INVALID_PAGE_ID) return null
+            val rootLock = storageManager.fetchPage(rootPageId.get(), lockMode)
+            if (rootLock.pageId == rootPageId.get()) return rootLock
+            rootLock.close()
+        }
+    }
+
+    /**
+     * Makes an empty tree's root - an empty leaf - unless the tree already has one (#92).
+     *
+     * There's no page to latch while the tree is empty, so two first inserts could each make a root, and the one set
+     * last would drop the other's key. So the new page only becomes the root through a compare-and-set: the thread
+     * that loses frees its page and inserts through the root the winner made.
+     *
+     * The page id is taken while the page is still pinned: once it's closed, the frame can be evicted and reused
+     * for another page, and [PageLock.pageId] would then name that page instead.
+     */
+    private fun createRootIfEmpty() {
+        if (rootPageId.get() != INVALID_PAGE_ID) return
+        val newPageLock = storageManager.newPage(PageType.LEAF_NODE, LockMode.WRITE)
+        val newPageId = newPageLock.pageId
+        newPageLock.use { lock ->
+            if (rootPageId.compareAndSet(INVALID_PAGE_ID, lock.pageId)) {
+                onRootChanged?.invoke(lock.pageId)
+                return
+            }
+        }
+        storageManager.deletePage(newPageId)
+    }
+
     private fun changeRootPageId(newRootPageId: Long) {
-        rootPageId = newRootPageId
+        rootPageId.set(newRootPageId)
         onRootChanged?.invoke(newRootPageId)
     }
 
@@ -1087,7 +1117,7 @@ class BTree(
             val pageLock: PageLock,
         )
 
-        val startPageId = rootPageId
+        val startPageId = rootPageId.get()
         val queue = ArrayDeque<QueueItem>()
         val lockManager = LockManager(LockMode.READ)
         val startLock = storageManager.fetchPage(startPageId, lockManager.lockMode)

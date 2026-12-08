@@ -36,7 +36,7 @@ is LeafNode -> {
 }
 ```
 
-- 루트는 위에 잡은 부모가 없으므로 판단할 것이 없다. 루트는 루프 전에 잡아 둔다.
+- 루트는 위에 잡은 부모가 없으므로 판단할 것이 없다. 루트는 루프 전에 `latchRoot`로 잡아 둔다(아래 [루트는 잠근 뒤 다시 확인한다](#루트는-잠근-뒤-다시-확인한다-92) 참고).
 - 부모 자신은 계속 쥔다. 지금 노드가 split되면 부모는 어차피 바뀌기 때문이다.
 - SELECT 경로(`search`, `traverse`, `findExtremeLeafPageId`)는 판단 없이 항상 조상을 푼다.
 
@@ -102,6 +102,38 @@ Lehman-Yao(PostgreSQL)처럼 Cursor 쪽에서 해결하지 않은 이유: 그 �
 "부모를 다시 잡을 필요가 없다"는 crabbing 규칙에서 나온다. 내려갈 때 조상을 푸는 조건이 "키가 남는다"(DELETE의 `hasSurplusKey`)이므로, 부모가 풀려 있으면 그 아래 노드는 underflow일 수 없다. underflow인데 부모를 WRITE로 쥐고 있지 않으면 규칙이 깨진 것이므로 `INVALID_TRACE_OBJECT`를 던진다.
 
 `delete`와 `update`는 `LockManager(...).use { }`로 감싸서, 중간에 예외가 나도 쥔 잠금과 pin을 모두 놓는다(#89). 예전에는 `insert`만 그랬다.
+
+### 루트는 잠근 뒤 다시 확인한다 (#92)
+
+부모 잠금을 쥔 채 자식을 잠그므로, 자식 번호를 읽은 뒤 그 자식이 split되는 틈은 없다. 루트만 예외다. 루트 번호(`rootPageId`)는 잠금 없이 읽는 유일한 포인터라서, 번호를 읽고 그 페이지를 잠그는 사이에 루트가 split될 수 있다. 그러면 잠근 페이지는 이제 트리의 왼쪽 절반일 뿐이다(BUG-051).
+
+[BTree.kt](../../src/main/kotlin/index/btree/BTree.kt) `latchRoot`, `createRootIfEmpty`
+
+```kotlin
+// BTree.kt — latchRoot()
+while (true) {
+    if (rootPageId.get() == INVALID_PAGE_ID) return null
+    val rootLock = storageManager.fetchPage(rootPageId.get(), lockMode)
+    if (rootLock.pageId == rootPageId.get()) return rootLock // 잠근 뒤에도 루트면 진행
+    rootLock.close()                                         // 그 사이 split됐으면 놓고 다시
+}
+```
+
+- **잠근 뒤 다시 읽으면 충분한 이유:** split은 옛 루트의 쓰기 잠금을 쥔 채 `rootPageId`를 바꾼다. 그래서 옛 루트의 잠금을 얻은 시점에는 바뀐 값이 이미 보인다.
+- **끝나는 이유:** 루트는 커지기만 한다(#99). 다시 시도하는 횟수는 그 사이에 루트가 split된 횟수를 넘지 않는다.
+- **옛 번호가 해제된 페이지를 가리키지 않는 이유:** 옛 루트는 split 뒤에도 그 층의 맨 왼쪽 노드로 남고, merge는 오른쪽 페이지만 해제한다.
+- **쓰이는 곳:** `searchLeafNode`(조회, insert, delete, update, 범위가 있는 스캔)와 `findExtremeLeafPageId`(범위 없는 스캔)가 여기서 시작한다.
+
+빈 트리에는 잠글 페이지가 없다. 그래서 첫 루트는 `createRootIfEmpty`가 compare-and-set으로 한 번만 정한다.
+
+| 스레드 | 하는 일 |
+|---|---|
+| 이긴 쪽 | 새 리프의 잠금을 쥔 채 `onRootChanged`를 불러 카탈로그에 저장한 뒤 놓는다 |
+| 진 쪽 | 잠금을 놓고 자기 페이지를 지운다. 페이지 번호는 놓기 전에 받아 둔다(놓은 뒤에는 프레임이 다른 페이지에 다시 쓰일 수 있다) |
+
+`insertOnce`는 맨 앞에서 이 함수를 부르고, 그 뒤로는 빈 트리든 아니든 같은 하향 경로로 키를 넣는다. 빈 트리용 갈래를 따로 두면, 그 갈래가 다시 잠금 없이 읽은 루트로 판단하게 된다.
+
+B-link tree(Lehman–Yao)는 쓰지 않았다. 잠금 없이 읽는 포인터가 루트 하나뿐이라, high key와 오른쪽 링크를 페이지 형식에 넣고 모든 탐색 경로를 바꿀 이유가 없다.
 
 ### 비교
 

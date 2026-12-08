@@ -33,7 +33,7 @@ The 50 bugs found during development are recorded, with their causes and fixes, 
 
 | Topic | What it does | Docs |
 |---|---|---|
-| **B+Tree concurrency** | Latch crabbing: a writer releases its ancestors once the child is safe. Writers only *try* to latch a sibling leaf instead of waiting (this avoids deadlock with a `Cursor` moving the other way), and rebalancing never re-latches upward. Split, merge, and redistribute check byte size as well as key count. | [latch crabbing](./docs/index/btree-latch-crabbing.md) |
+| **B+Tree concurrency** | Latch crabbing: a writer releases its ancestors once the child is safe. Writers only *try* to latch a sibling leaf instead of waiting (this avoids deadlock with a `Cursor` moving the other way), and rebalancing never re-latches upward. The root is checked again after it is latched, and an empty tree's first root is set only once, by compare-and-set. Split, merge, and redistribute check byte size as well as key count. | [latch crabbing](./docs/index/btree-latch-crabbing.md) |
 | **Key encoding** | Composite keys are encoded into bytes that compare correctly with `memcmp` (as InnoDB does). ASC/DESC and NULL ordering are settled during encoding, so the B+Tree only compares bytes. | [encoding](./docs/encoding/key-value-encoding.md), [KEY-ENCODING-STORY](./history/KEY-ENCODING-STORY.md) |
 | **Range / prefix scans** | Range and prefix scans are the same thing: an interval of sorted bytes. A bidirectional `Cursor` walks the leaf sibling links. | [range scan](./docs/index/range-scan-design.md) |
 | **Buffer pool** | InnoDB-style midpoint insertion LRU (young/old regions) keeps full scans from flushing the cache. One global latch plus a read-write latch per frame allows concurrent access at page granularity. | [buffer pool](./docs/buffer-pool/buffer-pool-manager.md) |
@@ -101,7 +101,6 @@ Dashed arrows are paths that don't exist yet. For now, `PlanExecutionTest` runs 
 | [#67](https://github.com/HJinS/jsDB/issues/67) | TCP server that wraps the executor, accepts SQL, and returns results |
 | [#68](https://github.com/HJinS/jsDB/issues/68) | CLI client: a terminal REPL that prints results as tables |
 | [#70](https://github.com/HJinS/jsDB/issues/70) | `Table` / `DataBase` integration tests against a real `BTree`, `Cursor`, and latches |
-| [#92](https://github.com/HJinS/jsDB/issues/92) | Bug: a read or write that descended through the old root during a root split can miss a key |
 | [#95](https://github.com/HJinS/jsDB/issues/95) | Bug: a rare `PAGE_IN_USE` when another thread has pinned a page that a merge deletes |
 
 ## Scope and known limitations
@@ -117,7 +116,7 @@ Dashed arrows are paths that don't exist yet. For now, `PlanExecutionTest` runs 
 - **Index selection:** one index can narrow "equality columns + at most one range column". The planner handles the remaining conditions with `Filter`, and an `ORDER BY` the index can't produce (including mixed directions across columns) with `Sort`.
 - **Record size limit:** one index record may use up to 1/3 of the space a page has for records (1346 bytes on a 4 KB page, slot included). Larger records are rejected with `RECORD_TOO_LARGE`. There are no overflow pages ([#96](https://github.com/HJinS/jsDB/issues/96)).
 - **The B-tree never gets shorter:** the root page is never deleted, so after deleting almost every key the tree keeps its tallest height ([#99](https://github.com/HJinS/jsDB/issues/99)).
-- **Known concurrency bugs:** [#92](https://github.com/HJinS/jsDB/issues/92), [#95](https://github.com/HJinS/jsDB/issues/95) (see [Roadmap](#roadmap)).
+- **Known concurrency bug:** [#95](https://github.com/HJinS/jsDB/issues/95) (see [Roadmap](#roadmap)).
 - **Catalog lookups:** `CatalogManager.getIndexes` scans the whole index catalog.
 
 ## Getting started
