@@ -10,7 +10,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 RESULTS_DIR = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/test-results/stress")
-MESSAGE_LIMIT = 300
+MESSAGE_LIMIT = 400
 
 
 def iteration_number(path: pathlib.Path) -> int:
@@ -29,9 +29,19 @@ def summarize_iteration(directory: pathlib.Path):
             if problem is None:
                 problem = case.find("error")
             if problem is not None:
-                message = (problem.get("message") or problem.get("type") or "").strip().splitlines()
-                failures.append((case.get("classname"), case.get("name"), message[0][:MESSAGE_LIMIT] if message else ""))
+                failures.append((case.get("classname"), case.get("name"), short_message(problem)))
     return ran, failures
+
+
+def short_message(problem: ET.Element) -> str:
+    """First line of the failure, plus the first line naming an exception (often the real cause under a clue)."""
+    lines = [line.strip() for line in (problem.get("message") or problem.get("type") or "").splitlines()]
+    lines = [line for line in lines if line]
+    if not lines:
+        return ""
+    cause = next((line for line in lines[1:] if "Exception" in line), None)
+    text = f"{lines[0]} / {cause}" if cause else lines[0]
+    return text[:MESSAGE_LIMIT]
 
 
 def main() -> int:
