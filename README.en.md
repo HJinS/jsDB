@@ -6,6 +6,7 @@
 
 **English** · [한국어](./README.md)
 
+[![CI](https://github.com/HJinS/jsDB/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/HJinS/jsDB/actions/workflows/ci.yml)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4-7F52FF?logo=kotlin&logoColor=white)
 ![JDK](https://img.shields.io/badge/JDK-25-ED8B00?logo=openjdk&logoColor=white)
 ![Gradle](https://img.shields.io/badge/Gradle-9-02303A?logo=gradle&logoColor=white)

@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# 같은 브랜치(또는 PR)에서 새 실행이 시작되면 이전 실행을 취소합니다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ./gradlew check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # .sdkmanrc(java=25-librca)와 build.gradle.kts의 toolchain(25)에 맞춥니다.
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      # wrapper jar 체크섬을 검증하고 Gradle User Home을 캐시합니다.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          validate-wrappers: true
+
+      # check = 테스트 + ktlint + detekt + kover 검증.
+      # --continue: 한 태스크가 실패해도 나머지 검사와 리포트를 끝까지 만듭니다.
+      - name: Run checks
+        run: ./gradlew check koverHtmlReport --continue
+
+      - name: Upload test and lint reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: check-reports
+          path: |
+            build/reports/tests/
+            build/test-results/
+            build/reports/detekt/
+            build/reports/ktlint/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload coverage report
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kover-html
+          path: build/reports/kover/html/
+          if-no-files-found: warn
+          retention-days: 14
