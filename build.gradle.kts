@@ -1,3 +1,4 @@
+import dev.detekt.gradle.Detekt
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -126,4 +127,12 @@ detekt {
     buildUponDefaultConfig = true
     config.setFrom(files("config/detekt/detekt.yml"))
     baseline = file("config/detekt/baseline.xml")
+}
+
+tasks.withType<Detekt>().configureEach {
+    // CI uploads the SARIF report to GitHub code scanning; paths in it must be relative to the repository root.
+    basePath.set(rootDir.absolutePath)
+    reports {
+        sarif.required.set(true)
+    }
 }
