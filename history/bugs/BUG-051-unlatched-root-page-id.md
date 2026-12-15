@@ -49,7 +49,7 @@ B-link tree(Lehman–Yao)는 검토했지만 쓰지 않았다. 잠금 없이 읽
 
 ## 남은 사항
 
-- #95: merge가 지우는 오른쪽 페이지의 드문 `PAGE_IN_USE`.
+- #95: merge가 지우는 오른쪽 페이지의 드문 `PAGE_IN_USE`. → BUG-052(#95)에서 해결.
 
 ## 관련
 
