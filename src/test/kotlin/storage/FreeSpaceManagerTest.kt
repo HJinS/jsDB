@@ -34,7 +34,6 @@ class FreeSpaceManagerTest :
             }
             `when`("add all pages to the free list") {
                 for (pageId in dummyPageIdsCreated) {
-                    bufferPoolManager.deletePage(pageId)
                     freeSpaceManager.addFreePageID(pageId)
                 }
 

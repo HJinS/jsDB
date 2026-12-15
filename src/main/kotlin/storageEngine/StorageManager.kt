@@ -57,6 +57,23 @@ class StorageManager(
         return bufferPoolManager.tryFetchPage(pageId, lockMode)?.let { verifyNodePage(pageId, it) }
     }
 
+    /**
+     * Registers the page as a new free page via [FreeSpaceManager.addFreePageID]. Order matters:
+     * 1. addFreePageID — records the free-list pointer while the page is still in the buffer pool.
+     * 2. flushPage — flushes that pointer to disk (since [FreeSpaceManager.getFreePageID] will
+     *    later need to read it back from disk).
+     *
+     * The frame is not dropped (#95): it may still be pinned (a thread waiting in `fetchPage`, a
+     * sibling's `tryFetchPage`), and once addFreePageID has run, another thread's `newPage` may
+     * already be using this very frame. It stays cached as a clean page until LRU reclaims it; if
+     * the same id is handed out again, `newPage` reuses the frame (#82).
+     */
+    fun deletePage(pageId: Long) {
+        requireValidPageId(pageId)
+        freeSpaceManager.addFreePageID(pageId)
+        bufferPoolManager.flushPage(pageId)
+    }
+
     private fun requireValidPageId(pageId: Long) {
         if (pageId <= 0L) {
             throw StorageEngineException(
@@ -91,19 +108,5 @@ class StorageManager(
             )
         }
         return pageLock
-    }
-
-    /**
-     * Registers the page as a new free page via [FreeSpaceManager.addFreePageID]. Order matters:
-     * 1. addFreePageID — records the free-list pointer while the page is still in the buffer pool.
-     * 2. flushPage — flushes that pointer to disk (since [FreeSpaceManager.getFreePageID] will
-     *    later need to read it back from disk).
-     * 3. deletePage — reclaims the frame.
-     */
-    fun deletePage(pageId: Long) {
-        requireValidPageId(pageId)
-        freeSpaceManager.addFreePageID(pageId)
-        bufferPoolManager.flushPage(pageId)
-        bufferPoolManager.deletePage(pageId)
     }
 }
