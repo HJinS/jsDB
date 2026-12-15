@@ -48,13 +48,13 @@ Pin(참조 카운트)을 먼저 잡고, 페이지 내용은 content lock(버전�
 
 두 계층으로 나뉜다.
 
-- **메타데이터 락**: `globalLatch: ReentrantLock`(`BufferPoolManager.kt:53`) 하나가 `pageTable`, `freeList`, `replacer`(LRU) 전체를 보호한다.
+- **메타데이터 락**: `globalLatch: ReentrantLock`(`BufferPoolManager.kt:52`) 하나가 `pageTable`, `freeList`, `replacer`(LRU) 전체를 보호한다.
   - InnoDB(뮤텍스 분리)나 PostgreSQL(파티션 락 + 전용 strategy 락)처럼 세분화되어 있지 않고, sqlite의 단일 `PGroup` 뮤텍스와 개념적으로 가장 가깝다.
-- **콘텐츠 락**: `Frame.latch: ReentrantReadWriteLock`(`Frame.kt:15`)가 프레임별로 하나씩 있어 페이지 데이터를 보호한다.
+- **콘텐츠 락**: `Frame.latch: ReentrantReadWriteLock`(`Frame.kt:22`)가 프레임별로 하나씩 있어 페이지 데이터를 보호한다.
   - read/write 2단계뿐이며, PostgreSQL의 share-exclusive(힌트비트 갱신용) 같은 중간 단계는 없다.
-  - 대신 `PageLock.downgradeLock()`(`PageLock.kt:56`)으로 write → read 다운그레이드만 지원한다.
-- **pin**: `Frame.pinCount: AtomicInteger`(`Frame.kt:16`)가 refcount 역할을 한다.
-  - `unpinPage()`에서 카운트가 0이 되는 순간에만 `replacer.unpin(frameId)`를 호출해 LRU 리스트로 되돌린다(`BufferPoolManager.kt:190-205`).
+  - 대신 `PageLock.downgradeLock()`(`PageLock.kt:89`)으로 write → read 다운그레이드만 지원한다.
+- **pin**: `Frame.pinCount: AtomicInteger`(`Frame.kt:23`)가 refcount 역할을 한다.
+  - `unpinPage()`에서 카운트가 0이 되는 순간에만 `replacer.unpin(frameId)`를 호출해 LRU 리스트로 되돌린다(`BufferPoolManager.kt:308-330`).
   - InnoDB의 buffer-fix count, PostgreSQL의 pin refcount와 같은 개념이다.
 
 #### `ReentrantLock`/`ReentrantReadWriteLock` — 실제로는 뭘로 구현되어 있나
@@ -72,7 +72,7 @@ InnoDB `rw_lock_t`/PostgreSQL content lock과 같은 "CAS 우선, 실패 시에�
 | CAS 대상           | `lock_word`           | `BufferDesc.state`  | AQS `state`          |
 | CAS 실패 시 블로킹 | `os_event_wait_low()` | `PGSemaphoreLock()` | `LockSupport.park()` |
 
-**락 취득 순서** (`fetchPage()`, `BufferPoolManager.kt:66-138`)
+**락 취득 순서** (`fetchPage()`·`tryFetchPage()`가 함께 쓰는 `fetch()`, `BufferPoolManager.kt:94-154`)
 1. `globalLatch` 획득 → pageTable 조회/갱신, `replacer.pin()`, `pinCount` 갱신까지만 짧게 수행하고 해제.
 2. (필요시) `frame.latch.writeLock()`을 잡은 채로 디스크 I/O 수행
    1. 이 구간은 `globalLatch` 밖에서 진행되어 다른 페이지에 대한 `fetchPage`/`unpinPage`를 막지 않는다.
@@ -96,7 +96,39 @@ InnoDB `rw_lock_t`/PostgreSQL content lock과 같은 "CAS 우선, 실패 시에�
 | 캐시에 있음, pin 0 | 그 프레임을 재사용. 옛 사본은 곧 덮어쓰므로 dirty여도 디스크에 쓰지 않음 |
 | 캐시에 있음, pin > 0 | `PAGE_IN_USE`. 아무 상태도 바꾸기 전에 던짐 |
 
-`deletePage`는 프레임을 free list로 돌려보낼 때 replacer에서도 제거한다(`ReplacementPolicy.remove`). 또 해제한 페이지는 free list에 넣을 때(`FreeSpaceManager.addFreePageID`) 타입을 `EMPTY`로 표시하므로, 옛 번호로 읽으면 버려진 노드를 조용히 읽지 않고 `INVALID_PAGE_TYPE`이 난다(#90).
+해제한 페이지는 free list에 넣을 때(`FreeSpaceManager.addFreePageID`) 타입을 `EMPTY`로 표시하므로, 옛 번호로 읽으면 버려진 노드를 조용히 읽지 않고 `INVALID_PAGE_TYPE`이 난다(#90). 해제해도 프레임은 버리지 않고 캐시에 남긴다(아래 #95).
+
+**해제할 때 프레임을 버리지 않는다** (`StorageManager.deletePage`, #95)
+
+예전 `StorageManager.deletePage`는 ① `addFreePageID` → ② `flushPage` → ③ `BufferPoolManager.deletePage`(프레임 버림) 순서였다. ③ 때문에 두 문제가 났다.
+- **pin이 남아 있으면 `PAGE_IN_USE`.** `fetchPage`는 latch를 기다리기 *전에* pin을 올린다. 그래서 merge하는 쪽이 부모를 WRITE로 쥐고 있어도, `waitUntilFree`(#88)로 기다리는 스레드나 형제의 `tryFetchPage`(#84)가 pin을 남길 수 있다.
+- **①과 ③ 사이에 같은 번호를 받은 새 페이지가 사라짐.** ①이 끝나면 다른 스레드의 `newPage`가 그 번호를 받고, #82 경로로 *같은 프레임*을 재사용한다. ③이 그 프레임을 비우면 디스크에 쓰이지 않은 새 노드가 사라지고, 다시 읽으면 `EMPTY`다.
+
+③은 정확성에 필요한 일이 아니라 "곧 안 쓸 프레임을 미리 비우는" 최적화였다. 해제한 페이지는 이미 `EMPTY`로 표시되고 flush됐으므로, 프레임을 그대로 두면 pin이 풀린 뒤 깨끗한 캐시 페이지로 남고 LRU가 나중에 회수한다. 그래서 ③을 뺐다(방향 B).
+
+| 해제 시점의 상황 | `StorageManager.deletePage` | 그 뒤 |
+|---|---|---|
+| 캐시에 있음, pin 0 (보통) | ①② 후 반환. 프레임은 캐시에 남고 깨끗하다(②가 씀) | LRU가 축출하거나, `newPage`가 같은 번호를 받으면 그 프레임을 재사용(#82) |
+| 캐시에 있음, pin > 0 (기다리는 스레드, `tryFetchPage`) | 던지지 않음. ①② 후 반환 | pin한 쪽은 latch를 얻은 뒤 `StorageManager.fetchPage`/`tryFetchPage`의 타입 확인에서 lock을 닫아 pin을 내리고 `INVALID_PAGE_TYPE`을 받는다(#58, #90). 그 뒤는 위 행과 같다 |
+| ① 뒤 다른 스레드가 같은 번호를 `newPage`로 받음 (pin 0) | 이어지는 ②는 새 노드를 디스크에 쓸 뿐이고, 프레임을 버리지 않으므로 새 노드가 살아남는다 | 새 노드로 정상 사용 |
+| 같은 번호를 `newPage`로 받으려는데 낡은 pin이 아직 남음 | (해제와 무관) | `newPage`가 `PAGE_IN_USE` — **#106 범위**, 여기서 바꾸지 않는다 |
+
+dirty 여부:
+- ①이 페이지를 dirty로 만들고(`EMPTY` 표시와 free list 다음 포인터), ②가 디스크에 쓴 뒤 깨끗하게 한다. 프레임을 버리지 않으므로 B 뒤에는 ②가 정확성에 꼭 필요하지는 않다(축출할 때 dirty면 어차피 쓴다). 이번에는 남긴다.
+- `newPage`가 같은 번호를 다시 받으면 옛 사본은 덮어쓸 것이므로 dirty여도 디스크에 쓰지 않는다(#82 표 2행 그대로).
+
+함수별로 바뀌는 것:
+
+| 함수 | B 뒤 |
+|---|---|
+| `StorageManager.deletePage` | ③(`bufferPoolManager.deletePage`) 호출을 뺐다. KDoc에는 3단계 대신 프레임을 버리지 않는 이유를 적었다 |
+| `BufferPoolManager.deletePage` | 부르는 곳이 없어져 지웠다. 이 함수만 검사하던 `BufferPoolManagerTest`의 "delete page" 블록과 클래스 KDoc의 "Page reclamation"도 함께 지웠다 |
+| `BufferPoolManager.newPage` (#82 경로) | 바꾸지 않는다. 캐시에 남은 프레임을 만나는 일이 늘어날 뿐, 처리 규칙은 위 #82 표 그대로 |
+| `FreeSpaceManager.addFreePageID` | 바꾸지 않는다. "페이지가 버퍼 풀에 있을 때 불러야 한다"(BUG-018)는 조건은 그대로 |
+
+알려진 남은 틈(이번 범위 밖): ①이 페이지를 닫은 뒤(pin 0) ②가 시작되기 전에 다른 스레드가 그 프레임을 축출하면, ②의 `flushPage`가 `PAGE_NOT_FOUND_IN_CACHE`를 던진다. B와 상관없이 원래 있던 틈이고, ②를 빼면 함께 사라진다.
+
+테스트: `BTreeDeletePinnedPageTest`(merge 경로의 두 문제), `FreedPageFrameTest`(위 표 1·2행).
 
 ---
 

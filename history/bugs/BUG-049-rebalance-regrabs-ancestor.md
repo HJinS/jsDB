@@ -39,7 +39,7 @@
 
 ## 남은 사항
 
-- #95: merge가 지우는 오른쪽 페이지의 드문 `PAGE_IN_USE`(리프 merge 약 7100번 중 1번).
+- #95: merge가 지우는 오른쪽 페이지의 드문 `PAGE_IN_USE`(리프 merge 약 7100번 중 1번). → BUG-052(#95)에서 해결.
 - 리프 redistribute의 `PAGE_FULL` → BUG-050(#96)에서 해결.
 
 ## 관련

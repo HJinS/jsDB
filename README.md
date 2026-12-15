@@ -99,7 +99,7 @@ flowchart TD
 | [#67](https://github.com/HJinS/jsDB/issues/67) | TCP 서버: Executor를 감싸 SQL 요청을 받고 결과를 돌려줌 |
 | [#68](https://github.com/HJinS/jsDB/issues/68) | CLI 클라이언트: 터미널 REPL, 결과를 표로 출력 |
 | [#70](https://github.com/HJinS/jsDB/issues/70) | `Table` / `DataBase` 통합 테스트: 실제 `BTree`·`Cursor`·잠금으로 검증 |
-| [#95](https://github.com/HJinS/jsDB/issues/95) | 버그: merge가 지우는 페이지를 다른 스레드가 pin하고 있으면 드물게 `PAGE_IN_USE` |
+| [#106](https://github.com/HJinS/jsDB/issues/106) | 버그: 해제된 페이지를 다시 받을 때 낡은 pin이 남아 있으면 `newPage`가 `PAGE_IN_USE`를 던지고, split 중이면 레코드가 사라질 수 있음 |
 
 ## 범위와 알려진 한계
 
@@ -114,7 +114,7 @@ flowchart TD
 - **인덱스 선택:** 인덱스 하나로 좁힐 수 있는 조건은 "equality 컬럼들 + range 컬럼 최대 1개"입니다. 나머지 조건은 Planner가 `Filter`로, 인덱스 순서로 나오지 않는 `ORDER BY`(컬럼마다 방향이 섞인 경우 포함)는 `Sort`로 처리합니다.
 - **레코드 크기 상한:** 인덱스 레코드 하나는 페이지에서 레코드가 쓸 수 있는 공간의 1/3까지입니다(4 KB 페이지에서 1346바이트, 슬롯 포함). 넘으면 `RECORD_TOO_LARGE`로 거부합니다. overflow 페이지는 없습니다([#96](https://github.com/HJinS/jsDB/issues/96)).
 - **B-tree 높이는 줄지 않습니다:** 루트 페이지를 지우지 않으므로, 키를 거의 다 지워도 가장 높았을 때의 높이가 남습니다([#99](https://github.com/HJinS/jsDB/issues/99)).
-- **알려진 동시성 버그:** [#95](https://github.com/HJinS/jsDB/issues/95) (위 [남은 작업](#남은-작업) 참고).
+- **알려진 동시성 버그:** [#106](https://github.com/HJinS/jsDB/issues/106) (위 [남은 작업](#남은-작업) 참고).
 - **카탈로그 조회:** `CatalogManager.getIndexes`는 index catalog 전체를 훑습니다.
 
 ## 시작하기

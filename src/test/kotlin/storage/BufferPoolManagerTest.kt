@@ -69,25 +69,6 @@ class BufferPoolManagerTest :
                     frame2.latch.isWriteLocked shouldBe true
                 }
             }
-            `when`("delete page 1L") {
-                bufferPoolManager.deletePage(1L)
-                then("frame's pageId should be $INVALID_PAGE_ID") {
-                    frame1.pageId.get() shouldBe INVALID_PAGE_ID
-                }
-                then("frame's isDirty should be false") {
-                    frame1.isDirty.get() shouldBe false
-                }
-            }
-            `when`("delete page 2L") {
-                then("PageInUseException should be thrown") {
-                    shouldThrowCode<StorageEngineException>(ErrorCode.PAGE_IN_USE) { bufferPoolManager.deletePage(2L) }
-                }
-            }
-            `when`("close page 2L") {
-                then("PageInUseException should be thrown") {
-                    shouldThrowCode<StorageEngineException>(ErrorCode.PAGE_IN_USE) { bufferPoolManager.deletePage(2L) }
-                }
-            }
             clearMocks(diskManager)
             val pageId3 = 3L
             val pageLock3 = bufferPoolManager.newPage(pageId3)

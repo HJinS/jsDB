@@ -2,7 +2,6 @@ package storage
 
 import config.SimpleConfig
 import config.StorageConfig
-import io.kotest.assertions.throwables.shouldNotThrowAny
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -112,7 +111,6 @@ class BufferPoolTryFetchTest :
                     }
                     release()
                     pool.pinCountOf(2) shouldBe 0
-                    shouldNotThrowAny { pool.deletePage(2) } // PAGE_IN_USE if a pin had leaked
                     disk.close()
                 }
             }

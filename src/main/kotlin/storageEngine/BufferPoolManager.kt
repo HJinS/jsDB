@@ -27,7 +27,6 @@ import java.util.concurrent.locks.ReentrantLock
  *   frame; a dirty victim is written back — write-on-eviction).
  * - Dirty page management: [flushPage] (write-on-eviction and explicit flush only — there's no
  *   write-on-shutdown or background flush thread yet, see issue #47).
- * - Page reclamation: [deletePage].
  *
  * I/O failures inside [fetchPage]/[newPage] roll back the [pageTable]/[Frame.pinCount]/[replacer]
  * registration made before the failing call (issue #58).
@@ -362,45 +361,6 @@ class BufferPoolManager(
             }
         } finally {
             frame.latch.readLock().unlock()
-        }
-    }
-
-    /**
-     * Reclaims [pageId] immediately if it's in the buffer pool (does nothing if it isn't cached —
-     * registering it on the disk free list is [StorageManager.deletePage]'s job, done before this
-     * is called). Throws [StorageEngineException] ([ErrorCode.PAGE_IN_USE]) if it's still pinned
-     * ([Frame.pinCount] > 0) — flushing is the caller's responsibility, so dirtiness isn't checked
-     * here.
-     */
-    fun deletePage(pageId: Long) {
-        val frame: Frame
-        val frameId: Int
-        globalLatch.lock()
-        try {
-            frameId = pageTable[pageId] ?: return
-            frame = frames[frameId]
-            if (frame.pinCount.get() > 0) {
-                throw StorageEngineException(
-                    ErrorCode.PAGE_IN_USE,
-                    EngineErrorDetail(
-                        pageId = pageId,
-                        reason = "Page is currently in use (pin count > 0) and cannot be deleted.",
-                    ),
-                )
-            }
-            frame.latch.writeLock().lock()
-            try {
-                replacer.remove(frameId)
-                pageTable.remove(pageId)
-                frame.pageId.set(INVALID_PAGE_ID)
-                frame.pinCount.set(0)
-                frame.reset()
-                freeList.add(frameId)
-            } finally {
-                frame.latch.writeLock().unlock()
-            }
-        } finally {
-            globalLatch.unlock()
         }
     }
 
