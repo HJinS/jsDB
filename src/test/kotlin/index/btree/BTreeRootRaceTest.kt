@@ -2,9 +2,11 @@ package index.btree
 
 import config.SimpleConfig
 import config.StorageConfig
+import helper.CONCURRENCY
 import helper.serializer.RowDataSerializerHelper
 import index.serializer.MultiColumnKeySerializer
 import io.kotest.assertions.withClue
+import io.kotest.core.annotation.Tags
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
@@ -47,6 +49,7 @@ import kotlin.uuid.Uuid
  * Keys are 0, 10, 20, ... in ascending order, so the root leaf is full after `keysBeforeRootSplit` of them and the
  * next insert splits it.
  */
+@Tags(CONCURRENCY)
 class BTreeRootRaceTest :
     BehaviorSpec({
         timeout = 60 * 1000L

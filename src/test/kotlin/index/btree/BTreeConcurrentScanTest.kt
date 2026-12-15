@@ -2,9 +2,11 @@ package index.btree
 
 import config.SimpleConfig
 import config.StorageConfig
+import helper.CONCURRENCY
 import helper.serializer.RowDataSerializerHelper
 import index.serializer.MultiColumnKeySerializer
 import io.kotest.assertions.withClue
+import io.kotest.core.annotation.Tags
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
@@ -45,6 +47,7 @@ data class PaddedRef(val id: Int, val pad: String = "")
  * Beyond not getting stuck, every scan has to come back strictly ordered (no entry twice, no going backwards), and
  * once the writer is done both walks have to see exactly the expected keys.
  */
+@Tags(CONCURRENCY)
 class BTreeConcurrentScanTest :
     BehaviorSpec({
         timeout = 3 * 60 * 1000L

@@ -2,10 +2,12 @@ package index.btree
 
 import config.SimpleConfig
 import config.StorageConfig
+import helper.CONCURRENCY
 import helper.serializer.RowDataSerializerHelper
 import index.serializer.MultiColumnKeySerializer
 import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.assertions.withClue
+import io.kotest.core.annotation.Tags
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
@@ -32,6 +34,7 @@ import kotlin.uuid.Uuid
  * update or delete threw, the locks it held were never released, so the next thread to touch those pages waited
  * forever.
  */
+@Tags(CONCURRENCY)
 class BTreeRebalanceFitTest :
     BehaviorSpec({
         timeout = 2 * 60 * 1000L

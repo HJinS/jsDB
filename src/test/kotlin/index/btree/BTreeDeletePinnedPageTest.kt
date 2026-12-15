@@ -2,10 +2,12 @@ package index.btree
 
 import config.SimpleConfig
 import config.StorageConfig
+import helper.CONCURRENCY
 import helper.serializer.RowDataSerializerHelper
 import index.serializer.MultiColumnKeySerializer
 import io.kotest.assertions.throwables.shouldNotThrowAny
 import io.kotest.assertions.withClue
+import io.kotest.core.annotation.Tags
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
@@ -51,6 +53,7 @@ import kotlin.uuid.Uuid
  * The tree: ascending keys until the root leaf splits into two leaves, then keys are deleted from the right leaf,
  * largest first, until it merges into the left one - which frees the right leaf's page.
  */
+@Tags(CONCURRENCY)
 class BTreeDeletePinnedPageTest :
     BehaviorSpec({
         timeout = 60 * 1000L

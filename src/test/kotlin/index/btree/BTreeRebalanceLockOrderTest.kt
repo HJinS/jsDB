@@ -2,9 +2,11 @@ package index.btree
 
 import config.SimpleConfig
 import config.StorageConfig
+import helper.CONCURRENCY
 import helper.serializer.RowDataSerializerHelper
 import index.serializer.MultiColumnKeySerializer
 import io.kotest.assertions.withClue
+import io.kotest.core.annotation.Tags
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.ints.shouldBeGreaterThanOrEqual
@@ -45,6 +47,7 @@ import kotlin.uuid.Uuid
  * The first group passes before and after: it pins down that dropping (1) changes no answer. The other two fail until
  * (2) and (3) are fixed.
  */
+@Tags(CONCURRENCY)
 class BTreeRebalanceLockOrderTest :
     BehaviorSpec({
         timeout = 3 * 60 * 1000L

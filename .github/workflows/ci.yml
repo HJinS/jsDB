@@ -62,3 +62,52 @@ jobs:
           path: build/reports/kover/html/
           if-no-files-found: warn
           retention-days: 14
+
+  # 동시성 테스트(@Tags(CONCURRENCY), src/test/kotlin/helper/TestTags.kt)를 반복 실행해 드문 경쟁을 잡습니다.
+  # PR에서만 check와 병렬로 돕니다. 반복마다 JVM을 새로 띄우고 리포트를 따로 남깁니다.
+  stress:
+    name: 동시성 테스트 반복
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # 반복 횟수. GitHub 러너에서 job이 약 15분 안에 끝나도록 잡은 값입니다.
+      STRESS_REPEAT: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          validate-wrappers: true
+
+      # --continue: 한 반복이 실패해도 나머지 반복을 끝까지 돌립니다.
+      # shell: bash를 명시해야 pipefail이 켜져 tee 뒤에서도 Gradle의 실패가 step 실패가 됩니다.
+      - name: Run stress repetitions
+        shell: bash
+        run: |
+          mkdir -p build
+          ./gradlew stressTest -PstressRepeat="$STRESS_REPEAT" --continue 2>&1 | tee build/stress.log
+
+      - name: Summarize repetitions
+        if: always()
+        run: python3 .github/scripts/stress_summary.py >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload stress reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: stress-reports
+          path: |
+            build/stress.log
+            build/reports/stress/
+            build/test-results/stress/
+          if-no-files-found: ignore
+          retention-days: 14
