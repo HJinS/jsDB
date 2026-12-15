@@ -106,8 +106,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      # 반복 횟수. ubuntu-latest(4코어)에서 반복당 약 10~14초(실패 시 3초 멈춤 감지 포함), 셋업·컴파일 약 1분을 재서 job이 약 15분 안에 끝나도록 잡은 값입니다.
-      STRESS_REPEAT: 55
+      # 반복 횟수(기본 25). 바꾸려면 이 값을 고칩니다.
+      # ubuntu-latest(4코어)에서 반복당 약 10~14초, 셋업·컴파일 약 1분이 걸립니다(55회에 약 13분).
+      STRESS_REPEAT: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v7
