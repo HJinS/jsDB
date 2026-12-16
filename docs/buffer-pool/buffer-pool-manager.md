@@ -94,7 +94,7 @@ InnoDB `rw_lock_t`/PostgreSQL content lock과 같은 "CAS 우선, 실패 시에�
 |---|---|
 | 캐시에 없음 | 빈 프레임을 할당 |
 | 캐시에 있음, pin 0 | 그 프레임을 재사용. 옛 사본은 곧 덮어쓰므로 dirty여도 디스크에 쓰지 않음 |
-| 캐시에 있음, pin > 0 | `PAGE_IN_USE`. 아무 상태도 바꾸기 전에 던짐 |
+| 캐시에 있음, pin > 0 | `PAGE_IN_USE`. 아무 상태도 바꾸기 전에 던짐 (#106에서 "기다린 뒤 다시 보기"로 바뀔 예정, 아래 #106 절) |
 
 해제한 페이지는 free list에 넣을 때(`FreeSpaceManager.addFreePageID`) 타입을 `EMPTY`로 표시하므로, 옛 번호로 읽으면 버려진 노드를 조용히 읽지 않고 `INVALID_PAGE_TYPE`이 난다(#90). 해제해도 프레임은 버리지 않고 캐시에 남긴다(아래 #95).
 
@@ -129,6 +129,68 @@ dirty 여부:
 알려진 남은 틈(이번 범위 밖): ①이 페이지를 닫은 뒤(pin 0) ②가 시작되기 전에 다른 스레드가 그 프레임을 축출하면, ②의 `flushPage`가 `PAGE_NOT_FOUND_IN_CACHE`를 던진다. B와 상관없이 원래 있던 틈이고, ②를 빼면 함께 사라진다.
 
 테스트: `BTreeDeletePinnedPageTest`(merge 경로의 두 문제), `FreedPageFrameTest`(위 표 1·2행).
+
+**pin된 프레임을 다시 받을 때 기다린다** (`newPage`, #106) — *준비 단계: 규칙과 재현 테스트만 있고, 코드는 아직 위 #82 표 그대로다*
+
+#95 뒤로 해제한 페이지의 프레임이 캐시에 남는다. 그래서 `newPage`가 free list에서 받은 번호의 프레임을 만났는데 아직 pin이 남아 있는 일이 늘었다. 이 pin은 낡은 pin이다. 쥔 쪽은 다음 둘이다.
+- `waitUntilFree`(#88, `BTree.kt:147-153`): 아무것도 쥐지 않은 채 `fetchPage(WRITE)`로 기다린다. latch를 얻으면 `EMPTY`라서 `INVALID_PAGE_TYPE`을 받고 pin을 내린다.
+- 형제의 `tryFetchPage`(#84, `BufferPoolManager.kt:146-152`): pin을 올린 뒤 `tryLock`이 실패하면 바로 내린다.
+
+둘 다 다른 잠금을 기다리며 pin을 쥐고 있지 않으므로 곧 pin을 내린다. 그런데 지금 `newPage`는 이 pin을 보면 바로 `PAGE_IN_USE`를 던진다(`BufferPoolManager.kt:222-231`). 문제는 split이다. split은 노드를 **먼저 쪼갠 뒤** 새 페이지를 받는다.
+
+| split 경로 | 쪼개기 → `newPage` | `newPage`가 던지면 |
+|---|---|---|
+| leaf | `node.split()` → `newPage` (`BTree.kt:713-714`) | `split()`이 `deleteData`로 지운 위쪽 절반이 어디에도 쓰이지 않는다. `catch`(`BTree.kt:715-718`)는 형제 잠금만 닫는다 |
+| internal | `node.split()` → `newPage` (`BTree.kt:745-746`) | 위와 같다. 옮길 키와 자식 포인터가 사라지고, 그 자식들로 가는 길도 끊긴다 |
+| 루트 | 노드와 새 형제를 다 만든 뒤 새 루트 `newPage` (`BTree.kt:783`) | 새 형제에는 레코드가 있지만 그것을 가리키는 부모가 없다. 트리에서 닿을 수 없게 된다 |
+
+실패한 쓰기 하나로 끝나지 않고 다른 레코드가 사라진다. CI stress job의 `BTreeConcurrentScanTest` "key-moving update vs FORWARD scans"가 이것으로 실패한다.
+
+방향 **B-1**: pin된 캐시 프레임을 만나면 던지지 않는다. `globalLatch`를 놓고 pin이 0이 될 때까지 기다린 뒤, 다시 잡고 **처음부터** 다시 본다. 기다리는 사이에 프레임이 쫓겨나거나, 다른 페이지가 되거나, 같은 번호가 다른 프레임에 다시 올라와 pin될 수 있기 때문이다.
+
+| 다시 볼 때 `pageTable[pageId]`와 프레임 상태 | `newPage`가 할 일 | 이유 |
+|---|---|---|
+| 캐시에 없음 | 빈 프레임(free list 또는 축출)을 받는다. #82 표 1행과 같다 | 기다리는 사이 축출됐으면 옛 사본은 이미 없다. 새로 받으면 된다 |
+| 캐시에 있음, pin 0 | 그 프레임을 재사용한다. 옛 사본은 dirty여도 쓰지 않는다. #82 표 2행과 같다 | 한 번호는 한 프레임에만(#82). pin 0이면 latch를 쥔 사람도 없다(latch를 쥔 쪽은 pin도 쥐고 있다) |
+| 캐시에 있음, pin > 0 | 던지지 않는다. `globalLatch`를 놓고 기다린 뒤 맨 위 행부터 다시 본다 | 낡은 pin은 곧 풀린다. `globalLatch`를 쥔 채 기다리면 `unpinPage`도 `globalLatch`가 필요하므로 아무도 pin을 내리지 못한다 |
+| 기다리는 사이 그 프레임이 쫓겨남 (`pageTable`에 번호 없음) | 1행으로 간다 | 깨어난 뒤 예전 `frameId`를 그대로 쓰면, 이제 다른 페이지가 든 프레임을 덮어쓴다. `frameId`와 pin은 다시 잡은 뒤에 새로 읽어야 한다 |
+| 기다리는 사이 같은 번호가 다른(또는 같은) 프레임에 다시 올라와 또 pin됨 | 3행으로 간다. 다시 기다린다 | 예전 프레임의 pin만 보고 넘어가면 #82가 막은 "한 번호 두 프레임"이 다시 생긴다 |
+| 상한까지 기다려도 pin > 0 | **오너가 정함**(아래 "정할 것") | pin을 쥔 쪽이 낡은 대기자가 아니라 실제 사용자일 수 있다. 예: 같은 스레드가 그 번호를 쥐고 있음(`BufferPoolPageReuseTest`의 "still pinned by someone else"). 상한이 없으면 영원히 기다린다 |
+
+잠금 순서와 기다리는 동안 쥐고 있는 것:
+- 지금 `newPage`는 `globalLatch` → (그 안에서) 프레임 `writeLock` 순서로 잡는다(`BufferPoolManager.kt:217`, `:234`). pin 0일 때만 `writeLock`을 잡으므로 기다리지 않는다. B-1도 이 순서를 바꾸지 않는다.
+- 기다리는 동안에는 **`globalLatch`도 그 프레임의 latch도 쥐지 않는다.** 쥐고 있는 것은 호출한 쪽의 트리 잠금(쪼개는 노드, leaf면 옛 형제, 위쪽 조상)뿐이다.
+- 그래도 교착이 없는 이유: 낡은 pin을 쥔 쪽은 해제된 페이지의 latch만 기다린다. 해제된 페이지의 latch는 아무도 오래 쥐지 않는다. 트리 잠금을 기다리며 pin을 쥐는 일은 없다. 다만 `fetchPage`는 latch를 기다리기 *전에* pin을 올리므로, 다른 사람의 latch를 기다리는 동안에도 pin이 남는다. 이 가정이 깨지면(누군가 해제된 페이지의 latch를 쥔 채 트리 잠금을 기다리면) 교착이 될 수 있다. 상한을 두는 이유 중 하나다.
+- 기다리는 중에 같은 번호를 다른 `newPage`가 또 받는 일은 없다. `getFreePageID`가 메타 페이지 WRITE latch 아래서 번호를 하나씩만 내준다.
+
+깨우는 방법 (지금 코드에 있는 것과 쓸 수 있는 것):
+- 지금 코드에는 pin이 0이 됐다고 알리는 장치가 **없다.** `unpinPage`는 0이 되면 `replacer.unpin`만 한다(`BufferPoolManager.kt:325-326`).
+- `globalLatch`는 `ReentrantLock`(`BufferPoolManager.kt:52`)이라 `globalLatch.newCondition()`으로 조건 변수를 만들 수 있다. `await()`/`awaitNanos()`는 `globalLatch`를 놓고 잠들었다가, 깨면 다시 잡은 상태로 돌아온다. "놓고 기다린 뒤 다시 잡기"가 한 번에 된다. Python의 `threading.Condition(lock)`의 `wait()`와 같다.
+- 깨움을 놓치지 않으려면 pin을 바꾸는 곳이 모두 `globalLatch` 안이어야 한다. 지금 코드에서는 모두 그렇다: 올림 `:107`, `:120`, `:242` / 내림 `:174`, `:192`, `:268`, `:325`.
+- 기다리는 쪽이 보는 것은 "pin이 0이 됨"과 "`pageTable[pageId]`가 바뀜" 둘이다. 그러니 pin이 0이 되는 곳(`unpinPage`)과, 롤백하며 pin을 내리거나 매핑을 지우는 곳(`loadIntoFrame` `:171-174`, `:190-194`, `newPage` `:265-268`)에서 알리면 된다. 깨운 뒤 무엇이 바뀌었는지는 기다린 쪽이 다시 확인하므로, 넉넉하게 `signalAll()`해도 정확성은 같다.
+- 쓸 수 있는 다른 방법도 있다. `Frame`마다 조건을 두거나, `awaitNanos`로 짧게 자주 깨어 다시 확인하는(폴링) 방법이다. 프레임별 조건은 기다리는 사이 프레임이 바뀌면 엉뚱한 프레임을 보고 있게 된다. 폴링은 단순하지만 늦게 깨어난다.
+
+정할 것:
+- **대기 상한:** 없음 / 시간(`awaitNanos`) / 횟수. 상한을 넘기면 지금처럼 `PAGE_IN_USE`를 던지는 것이 자연스럽다. 이때 split이 데이터를 잃지 않으려면 아래 순서 변경이 필요하다.
+- **기다리다 인터럽트됐을 때:** 지금 `catch (e: Exception)`(`:246`)이 `InterruptedException`을 `UNEXPECTED`로 감싼다. 인터럽트 표시를 되살릴지(`Thread.currentThread().interrupt()`) 정해야 한다.
+- **split 순서 변경(안전망):** `newPage`를 먼저 받고 쪼개면, `newPage`가 던져도 되돌릴 것이 없다. B-1과 별개로 상한 초과나 I/O 실패에도 레코드를 지킨다. 대신 쪼개기가 실패하면 받은 페이지를 돌려줘야 한다(`deletePage`). 루트 split(`:783`)은 노드를 쪼개기 전에 루트가 될지(`traceNode.isEmpty()`) 알 수 있으므로, 두 페이지를 먼저 받을 수 있다.
+- **`BufferPoolPageReuseTest`의 "still pinned by someone else":** 같은 스레드가 pin을 쥔 채 `newPage`를 부른다. B-1 뒤에는 상한이 없으면 영원히 기다리고, 있으면 상한 뒤 던진다. 고른 상한에 맞게 고쳐야 한다(테스트에 표시해 두었다).
+- getFreePageID가 번호를 free list에서 뺀 뒤 `newPage`가 던지면 그 번호는 free list로 돌아가지 않는다(번호 누수). 상한 초과 때 던지기로 하면 함께 볼 것.
+
+함수별로 바뀌는 것(오너 구현):
+
+| 함수 | 바뀌는 것 |
+|---|---|
+| `BufferPoolManager.newPage` (`:212-300`) | `:222-231`의 던지는 검사를 "기다린 뒤 다시 보기" 반복으로 바꾼다. `cachedFrameId`(`:222`, `:232`)는 반복이 끝난 뒤 새로 읽은 값을 쓴다 |
+| `BufferPoolManager.unpinPage` (`:308-330`) | pin이 0이 되면 기다리는 쪽을 깨운다 |
+| `BufferPoolManager.loadIntoFrame`, `newPage`의 롤백 (`:169-177`, `:188-196`, `:263-270`) | pin을 내리거나 매핑을 지운 뒤 깨운다 |
+| `BTree` split (`:713-714`, `:745-746`, `:783`) | (안전망을 고르면) `newPage`를 쪼개기 전에 받는다 |
+
+테스트(모두 지금 실패, B-1 뒤 통과해야 함):
+- `NewPageStalePinTest`: 버퍼 풀 단위. 위 규칙 표의 3행(기다린 뒤 같은 프레임 재사용), 4행(기다리는 사이 축출되고 다른 페이지가 됨), 5행(다시 올라와 또 pin됨). 실행 순서는 sleep 없이 고정한다. 대기 중인지는 스레드 상태와 `globalLatch` 큐로 확인하고, 테스트 스레드가 `globalLatch`(재진입 가능)를 잡아 `newPage`가 다시 잡기 전의 순간을 만든다.
+- `BTreeSplitStalePinTest`: leaf split이 해제된 번호를 받을 때 낡은 pin이 있으면, 지금은 split이 옮긴 레코드가 사라진다(64개 중 32개).
+
+단계별 힌트: [history/hints/ISSUE-106-newpage-stale-pin.md](../../history/hints/ISSUE-106-newpage-stale-pin.md)
 
 ---
 
