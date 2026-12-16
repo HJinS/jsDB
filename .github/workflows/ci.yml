@@ -106,10 +106,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # 비차단: #106(https://github.com/HJinS/jsDB/issues/106)이 BTreeConcurrentScanTest에서 드물게 재현되는 동안
-    # stress 실패가 PR을 막지 않게 합니다. job 수준 continue-on-error만으로는 job의 check가 FAILURE로 남아
-    # PR 체크가 초록이 되지 않으므로, 반복 step에도 continue-on-error를 두고 실패는 경고 주석·요약 표·artifact로 알립니다.
-    # #106을 고치면 "#106"이 적힌 곳(이 줄, 반복 step의 continue-on-error, "Mark as non-blocking" step)을 지우고
-    # 아래 step들의 조건을 failure()로 되돌려 다시 차단하게 합니다.
+    # 이 job이 실패해도 PR 전체 체크는 통과로 둡니다. 실패는 job 표시, 요약 표, artifact로 그대로 남습니다.
+    # #106을 고치면 이 줄과 아래 "Mark as non-blocking" step을 지워 다시 차단하게 합니다.
     continue-on-error: true
     env:
       # 반복 횟수(기본 25). 바꾸려면 이 값을 고칩니다.
@@ -133,8 +131,6 @@ jobs:
       # --continue: 한 반복이 실패해도 나머지 반복을 끝까지 돌립니다.
       # shell: bash를 명시해야 pipefail이 켜져 tee 뒤에서도 Gradle의 실패가 step 실패가 됩니다.
       - name: Run stress repetitions
-        id: stress
-        continue-on-error: true # #106
         shell: bash
         run: |
           mkdir -p build
@@ -144,23 +140,18 @@ jobs:
         if: always()
         run: python3 .github/scripts/stress_summary.py >> "$GITHUB_STEP_SUMMARY"
 
-      # #106을 고치면 이 step을 지웁니다.
+      # #106을 고치면 이 step도 지웁니다.
       - name: Mark as non-blocking
         if: always()
-        env:
-          STRESS_OUTCOME: ${{ steps.stress.outcome }}
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<'MD'
 
-          > **#106 고칠 때까지 비차단:** 반복이 실패해도 PR은 막지 않습니다(`continue-on-error: true`).
+          > **#106 고칠 때까지 비차단:** 이 job이 실패해도 PR은 막지 않습니다(`continue-on-error: true`).
           > 실패한 반복은 위 표와 `stress-reports` artifact에서 확인하세요. https://github.com/HJinS/jsDB/issues/106
           MD
-          if [ "$STRESS_OUTCOME" = failure ]; then
-            echo "::warning title=동시성 반복 실패(비차단, #106)::stress 반복 중 실패가 있습니다. job summary 표와 stress-reports artifact를 확인하세요."
-          fi
 
       - name: Upload stress reports
-        if: failure() || steps.stress.outcome == 'failure' # #106: failure()로 되돌림
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: stress-reports
