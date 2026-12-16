@@ -11,6 +11,7 @@ import util.ErrorCode
 import util.INVALID_PAGE_ID
 import util.LockMode
 import util.checkNotNullOrThrow
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
 /**
@@ -50,6 +51,14 @@ class BufferPoolManager(
     private val pageTable = HashMap<Long, Int>()
     private val freeList = ArrayDeque<Int>(List(poolSize) { it })
     private val globalLatch = ReentrantLock()
+
+    /**
+     * Made from [globalLatch], so [newPage] can let go of [globalLatch] while it waits for a pin to drop (#106).
+     * Signalled (`signalAll`) wherever a frame's pin drops to 0 or a pageId's mapping goes away: [unpinPage] and the
+     * I/O-failure rollbacks in [loadIntoFrame]/[newPage]. The waiter re-reads [pageTable] itself, so a broad wake-up
+     * is safe.
+     */
+    private val pinReleased = globalLatch.newCondition()
 
     /**
      * Checks whether the page is already cached. If so -> mark in-use + pin. If not -> secure an
@@ -173,6 +182,7 @@ class BufferPoolManager(
                     replacer.unpin(frameId)
                     frame.pinCount.decrementAndGet()
                 } finally {
+                    pinReleased.signalAll()
                     globalLatch.unlock()
                 }
                 throw e
@@ -193,6 +203,7 @@ class BufferPoolManager(
                 replacer.unpin(frameId)
                 freeList.add(frameId)
             } finally {
+                pinReleased.signalAll()
                 globalLatch.unlock()
             }
             throw e
@@ -216,19 +227,7 @@ class BufferPoolManager(
 
         globalLatch.lock()
         try {
-            // #82: pageId may still be cached - e.g. a freed page FreeSpaceManager.getFreePageID just read for the
-            // free list's next pointer. A second frame for it would let the old one's eviction drop the new
-            // mapping, so the old frame is reused instead. Checked before anything changes: nothing to undo.
-            val cachedFrameId = pageTable[pageId]
-            if (cachedFrameId != null && frames[cachedFrameId].pinCount.get() > 0) {
-                throw StorageEngineException(
-                    ErrorCode.PAGE_IN_USE,
-                    EngineErrorDetail(
-                        pageId = pageId,
-                        reason = "Page is currently in use (pin count > 0) and cannot be allocated again.",
-                    ),
-                )
-            }
+            val cachedFrameId = awaitUnpinnedCachedFrame(pageId)
             frameId = cachedFrameId ?: getFreeFrameId()
             frame = frames[frameId]
             frame.latch.writeLock().lock()
@@ -267,6 +266,7 @@ class BufferPoolManager(
                     replacer.unpin(frameId)
                     frame.pinCount.decrementAndGet()
                 } finally {
+                    pinReleased.signalAll()
                     globalLatch.unlock()
                 }
                 throw StorageEngineException(
@@ -300,6 +300,35 @@ class BufferPoolManager(
     }
 
     /**
+     * With [globalLatch] held: the frame [pageId] is cached in (`null` if it isn't cached), once nobody pins it.
+     *
+     * #82: pageId may still be cached - e.g. a freed page FreeSpaceManager.getFreePageID just read for the free list's
+     * next pointer. A second frame for it would let the old one's eviction drop the new mapping, so [newPage] reuses
+     * the old frame instead. Checked before anything changes: nothing to undo.
+     *
+     * #106: a pin on that frame is usually a stale one that drops soon, so this waits on [pinReleased] (which lets go
+     * of [globalLatch] meanwhile) and re-reads [pageTable] from the top - the frame may hold another page by then.
+     * Throws `PAGE_IN_USE` if the pin is still there after [PIN_WAIT_TIMEOUT_MS].
+     */
+    private fun awaitUnpinnedCachedFrame(pageId: Long): Int? {
+        var remainingNanos = TimeUnit.MILLISECONDS.toNanos(PIN_WAIT_TIMEOUT_MS)
+        while (true) {
+            val cachedFrameId = pageTable[pageId]
+            if (cachedFrameId == null || frames[cachedFrameId].pinCount.get() == 0) return cachedFrameId
+            if (remainingNanos <= 0) {
+                throw StorageEngineException(
+                    ErrorCode.PAGE_IN_USE,
+                    EngineErrorDetail(
+                        pageId = pageId,
+                        reason = "Page is currently in use (pin count > 0) and cannot be allocated again.",
+                    ),
+                )
+            }
+            remainingNanos = pinReleased.awaitNanos(remainingNanos)
+        }
+    }
+
+    /**
      * Called from [PageLock.close] when a page is done being used. Looks up the frame and
      * decrements pinCount. Doesn't touch [Frame.isDirty] itself - that's set immediately by
      * [PageLock.asWriteView]/[PageLock.setDirty] as soon as a mutation happens, not deferred to
@@ -323,7 +352,10 @@ class BufferPoolManager(
             frame = frames[frameId]
             if (frame.pinCount.get() <= 0) return
             val pinCount = frame.pinCount.decrementAndGet()
-            if (pinCount == 0) replacer.unpin(frameId)
+            if (pinCount == 0) {
+                replacer.unpin(frameId)
+                pinReleased.signalAll()
+            }
         } finally {
             globalLatch.unlock()
         }
@@ -385,4 +417,9 @@ class BufferPoolManager(
     }
 
     private fun getFreeFrameId() = if (freeList.isEmpty()) replacer.evict() else freeList.removeFirst()
+
+    private companion object {
+        /** How long [newPage] waits for a cached frame's pin to drop before giving up with `PAGE_IN_USE` (#106). */
+        const val PIN_WAIT_TIMEOUT_MS = 500L
+    }
 }
