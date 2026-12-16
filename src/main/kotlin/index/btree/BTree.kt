@@ -1163,7 +1163,11 @@ class BTree(
             prevLevel = level
         }
         lockManager.close()
-        logger.info { "\n\n$viewBuilder\n\n" }
+        // Kept as escapes: as a raw string these blank lines would be invisible in the source.
+        logger.info {
+            @Suppress("StringShouldBeRawString")
+            "\n\n$viewBuilder\n\n"
+        }
     }
 
     /** Print a single node. */

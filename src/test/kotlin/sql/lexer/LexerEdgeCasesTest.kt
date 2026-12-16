@@ -67,7 +67,7 @@ class LexerEdgeCasesTest :
                 then("a quote ends the word and begins a new token") {
                     types("a'b'") shouldBe listOf(TokenType.IDENTIFIER, TokenType.STRING, TokenType.EOF)
                     types("a\"b\"") shouldBe listOf(TokenType.IDENTIFIER, TokenType.QUOTED_IDENTIFIER, TokenType.EOF)
-                    types("\"a\" \"b\"") shouldBe listOf(
+                    types(""""a" "b"""") shouldBe listOf(
                         TokenType.QUOTED_IDENTIFIER,
                         TokenType.QUOTED_IDENTIFIER,
                         TokenType.EOF,
@@ -206,7 +206,10 @@ class LexerEdgeCasesTest :
         given("comments at their edges") {
             `when`("a line comment contains quotes or comment terminators") {
                 then("none of it is interpreted") {
-                    types("a -- it's \"x\" */ /*\nb") shouldBe listOf(
+                    // The \n that ends the line comment is what is under test, so it stays an escape.
+                    @Suppress("StringShouldBeRawString")
+                    val sql = "a -- it's \"x\" */ /*\nb"
+                    types(sql) shouldBe listOf(
                         TokenType.IDENTIFIER,
                         TokenType.IDENTIFIER,
                         TokenType.EOF,
@@ -280,7 +283,7 @@ class LexerEdgeCasesTest :
                 then("EMPTY_QUOTED_IDENTIFIER points at the opening quote") {
                     error("\"\"", ErrorCode.EMPTY_QUOTED_IDENTIFIER, 0)
                     error("a \"\"", ErrorCode.EMPTY_QUOTED_IDENTIFIER, 2)
-                    error("\"a\" \"\"", ErrorCode.EMPTY_QUOTED_IDENTIFIER, 4)
+                    error(""""a" """"", ErrorCode.EMPTY_QUOTED_IDENTIFIER, 4)
                     shouldThrowCode<SqlSyntaxException>(ErrorCode.EMPTY_QUOTED_IDENTIFIER) {
                         Lexer("\"\"").tokenize()
                     }.message shouldBe "[42601/EMPTY_QUOTED_IDENTIFIER] at offset 0: zero-length quoted identifier"

@@ -292,9 +292,9 @@ class LexerTest :
 
             `when`("a quoted identifier contains a doubled quote, spaces and symbols") {
                 then("the value is unescaped and its case is kept, while the text keeps the source as written") {
-                    val escaped = tokens("\"My\"\"Col\"")[0]
+                    val escaped = tokens(""""My""Col"""")[0]
                     escaped.value shouldBe "My\"Col"
-                    escaped.text shouldBe "\"My\"\"Col\""
+                    escaped.text shouldBe """"My""Col""""
                     tokens("\"a b-c\"")[0].value shouldBe "a b-c"
                     tokens("\"MyCol\"")[0].text shouldBe "\"MyCol\""
                 }

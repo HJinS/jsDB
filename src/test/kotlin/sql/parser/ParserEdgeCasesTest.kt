@@ -226,7 +226,7 @@ class ParserEdgeCasesTest :
 
             `when`("reserved words are quoted to be used as names") {
                 then("quoting keeps both the word and its case") {
-                    parse("SELECT \"from\", \"Select\" FROM \"T\"") shouldBe
+                    parse("""SELECT "from", "Select" FROM "T"""") shouldBe
                         Select(
                             listOf(ExprItem(col("from")), ExprItem(col("Select"))),
                             "T",
@@ -278,7 +278,7 @@ class ParserEdgeCasesTest :
                 then("rows keep their order and names are resolved as usual") {
                     parse("INSERT INTO t (a) VALUES (1), (2), (3)") shouldBe
                         Insert("t", listOf("a"), listOf(listOf(num(1)), listOf(num(2)), listOf(num(3))))
-                    parse("INSERT INTO \"T\" (\"A\") VALUES (1)") shouldBe
+                    parse("""INSERT INTO "T" ("A") VALUES (1)""") shouldBe
                         Insert("T", listOf("A"), listOf(listOf(num(1))))
                     parse("INSERT INTO t (key, table) VALUES (1, 2);") shouldBe
                         Insert("t", listOf("key", "table"), listOf(listOf(num(1), num(2))))
@@ -317,7 +317,7 @@ class ParserEdgeCasesTest :
                                 ),
                             ),
                         )
-                    parse("UPDATE \"T\" SET \"A\" = 1") shouldBe Update("T", listOf(Assignment("A", num(1))), null)
+                    parse("""UPDATE "T" SET "A" = 1""") shouldBe Update("T", listOf(Assignment("A", num(1))), null)
                 }
             }
 
@@ -358,7 +358,7 @@ class ParserEdgeCasesTest :
 
             `when`("names are quoted, and types differ") {
                 then("quoted names keep their case and type names are lowercased") {
-                    parse("CREATE TABLE \"Order\" (\"Id\" INT, \"Name\" TEXT)") shouldBe
+                    parse("""CREATE TABLE "Order" ("Id" INT, "Name" TEXT)""") shouldBe
                         CreateTable("Order", listOf(notNull("Id"), notNull("Name", "text")))
                     parse("CREATE TABLE t (a BIGINT, b VARCHAR, c DOUBLE, d BOOLEAN)") shouldBe
                         CreateTable(
@@ -393,7 +393,7 @@ class ParserEdgeCasesTest :
                         CreateIndex("u", "t", listOf(IndexColumnDef("a", true)), unique = true)
                     parse("CREATE INDEX key ON table (desc)") shouldBe
                         CreateIndex("key", "table", listOf(IndexColumnDef("desc", false)), unique = false)
-                    parse("CREATE INDEX \"Idx\" ON \"T\" (\"A\" DESC)") shouldBe
+                    parse("""CREATE INDEX "Idx" ON "T" ("A" DESC)""") shouldBe
                         CreateIndex("Idx", "T", listOf(IndexColumnDef("A", true)), unique = false)
                 }
             }
@@ -450,7 +450,7 @@ class ParserEdgeCasesTest :
                 then("they are rejected unless quoted") {
                     errorAt("SELECT select FROM t", "select", "an expression")
                     errorAt("SELECT * FROM select", "select", "identifier")
-                    parse("SELECT \"select\" FROM \"from\"") shouldBe
+                    parse("""SELECT "select" FROM "from"""") shouldBe
                         Select(listOf(ExprItem(col("select"))), "from", null, emptyList(), null, null)
                 }
             }
