@@ -104,8 +104,8 @@ class BufferPoolPageReuseTest :
                     val (pool, disk) = newPool(poolSize = 3)
                     pool.prepare(6)
                     val inUse = pool.fetchPage(5, LockMode.READ)
-                    // #106 (B-1) changes this row: newPage waits for the pin instead of throwing. This thread holds the
-                    // pin itself, so it would wait forever - rewrite this case for the wait limit chosen in #106 (see
+                    // #106 (B-1): newPage waits for the pin, up to BufferPoolManager's PIN_WAIT_TIMEOUT_MS. This thread
+                    // holds the pin itself, so it never drops: the wait runs out and newPage throws as before (see
                     // buffer-pool-manager.md, "pin된 프레임을 다시 받을 때 기다린다 (#106)").
                     shouldThrowCode<StorageEngineException>(ErrorCode.PAGE_IN_USE) { pool.newPage(5) }
                     inUse.close()

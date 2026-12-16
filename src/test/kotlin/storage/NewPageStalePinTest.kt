@@ -37,19 +37,23 @@ import kotlin.uuid.Uuid
  * parked somewhere other than in `globalLatch`'s queue. Holding `globalLatch` (reentrant) freezes the pool at the one
  * point the re-check has to handle.
  *
+ * The page `newPage` hands out is write-latched by the background thread, and a `ReentrantReadWriteLock` can only be
+ * let go by the thread that holds it - so that thread also writes to the page and closes it ([Allocation]).
+ *
+ * Every step after the stale pin is taken has to fit in `BufferPoolManager`'s pin-wait limit (`PIN_WAIT_TIMEOUT_MS`): past it, `newPage`
+ * throws `PAGE_IN_USE` instead of waiting on.
+ *
  * See `docs/buffer-pool/buffer-pool-manager.md`, "pin된 프레임을 다시 받을 때 기다린다 (#106)".
  */
 @Tags(CONCURRENCY)
 class NewPageStalePinTest :
     BehaviorSpec({
-        timeout = 60 * 1000L
+        timeout = SPEC_TIMEOUT_MILLIS
 
         val files = mutableListOf<File>()
         afterSpec { files.forEach { it.delete() } }
 
-        val markerOffset = 64
-
-        fun newPool(poolSize: Int): Pair<BufferPoolManager, DiskManager> {
+        fun newPool(poolSize: Int = POOL_SIZE): Pair<BufferPoolManager, DiskManager> {
             val config =
                 SimpleConfig(StorageConfig(dbPath = "test-newpage-stale-pin-${Uuid.random()}.db", poolSize = poolSize))
             files += File(config.storageConfig.dbPath)
@@ -65,15 +69,15 @@ class NewPageStalePinTest :
 
         fun BufferPoolManager.write(pageId: Long, marker: Int, newPage: Boolean = false) {
             val lock = if (newPage) newPage(pageId) else fetchPage(pageId, LockMode.WRITE)
-            lock.asWriteView { it.putInt(markerOffset, marker) }
+            lock.asWriteView { it.putInt(MARKER_OFFSET, marker) }
             lock.close()
         }
 
         fun BufferPoolManager.read(pageId: Long): Int =
-            fetchPage(pageId, LockMode.READ).use { lock -> lock.asReadView { it.getInt(markerOffset) } }
+            fetchPage(pageId, LockMode.READ).use { lock -> lock.asReadView { it.getInt(MARKER_OFFSET) } }
 
         /** Pages 1..[count] on disk (marker = page id), then nothing pinned. */
-        fun BufferPoolManager.prepare(count: Int) {
+        fun BufferPoolManager.prepare(count: Int = PAGE_COUNT) {
             for (id in 1L..count) {
                 write(id, id.toInt(), newPage = true)
                 flushPage(id)
@@ -94,17 +98,29 @@ class NewPageStalePinTest :
             }
         }
 
-        /** Starts `newPage(pageId)` on its own thread and waits until it is done or parked (B-1: waiting for the pin). */
-        fun BufferPoolManager.newPageInBackground(pageId: Long): Background<PageLock> =
-            Background("newPage($pageId)") { newPage(pageId) }.also { it.awaitParkedOutside(globalLatchForTest()) }
+        /**
+         * Starts `newPage(pageId)` on its own thread and waits until it is done or parked (B-1: waiting for the pin).
+         * Once `newPage` returns, that same thread checks the page, writes [NEW_MARKER] to it and closes it.
+         */
+        fun BufferPoolManager.newPageInBackground(pageId: Long): Background<Allocation> =
+            Background("newPage($pageId)") {
+                newPage(pageId).use { lock ->
+                    val allocation = Allocation(
+                        pageId = lock.pageId,
+                        frameId = lock.frameId,
+                        cachedFrameId = cachedFrameIdForTest(pageId),
+                        pinCount = lock.frame.pinCount.get(),
+                    )
+                    lock.asWriteView { it.putInt(MARKER_OFFSET, NEW_MARKER) }
+                    allocation
+                }
+            }.also { it.awaitParkedOutside(globalLatchForTest()) }
 
-        /** The new page holds [pageId], is the only frame mapped to it, and keeps what's written to it. */
-        fun BufferPoolManager.shouldHandOutAWorkingPage(lock: PageLock, pageId: Long, others: LongRange) {
-            lock.pageId shouldBe pageId
-            withClue("one page id, one frame (#82)") { cachedFrameIdForTest(pageId) shouldBe lock.frameId }
-            withClue("newPage's own pin only") { lock.frame.pinCount.get() shouldBe 1 }
-            lock.asWriteView { it.putInt(markerOffset, NEW_MARKER) }
-            lock.close()
+        /** The new page held [pageId], was the only frame mapped to it, and kept what was written to it. */
+        fun BufferPoolManager.shouldHaveHandedOutAWorkingPage(allocation: Allocation, pageId: Long, others: LongRange) {
+            allocation.pageId shouldBe pageId
+            withClue("one page id, one frame (#82)") { allocation.cachedFrameId shouldBe allocation.frameId }
+            withClue("newPage's own pin only") { allocation.pinCount shouldBe 1 }
             repeat(MAX_CHURN_ROUNDS) { others.forEach { read(it) } } // evict it, so it must come back from disk
             read(pageId) shouldBe NEW_MARKER
             others.forEach { withClue("page $it") { read(it) shouldBe it.toInt() } }
@@ -113,19 +129,20 @@ class NewPageStalePinTest :
         given("a page whose cached frame another thread still pins, with no latch - a stale pin") {
             `when`("newPage is called for that page id") {
                 then("it waits until the pin is dropped, then reuses that frame") {
-                    val (pool, disk) = newPool(poolSize = 3)
-                    pool.prepare(6)
-                    val stale = pool.stalePin(5)
+                    val (pool, disk) = newPool()
+                    pool.prepare()
+                    val stale = pool.stalePin(PAGE_ID)
 
-                    val allocation = pool.newPageInBackground(5)
-                    allocation.shouldStillBeWaiting("newPage(5) while page 5 is pinned") // was PAGE_IN_USE
+                    val allocation = pool.newPageInBackground(PAGE_ID)
+                    // was PAGE_IN_USE
+                    allocation.shouldStillBeWaiting("newPage($PAGE_ID) while page $PAGE_ID is pinned")
 
                     stale.close()
-                    val lock = allocation.await()
+                    val handedOut = allocation.await()
                     withClue("the cached frame is reused, not a second one (#82)") {
-                        lock.frameId shouldBe stale.frameId
+                        handedOut.frameId shouldBe stale.frameId
                     }
-                    pool.shouldHandOutAWorkingPage(lock, 5, 1L..4L)
+                    pool.shouldHaveHandedOutAWorkingPage(handedOut, PAGE_ID, OTHER_PAGES)
                     disk.close()
                 }
             }
@@ -134,67 +151,80 @@ class NewPageStalePinTest :
         given("newPage waiting for a stale pin to drop") {
             `when`("the frame is evicted - and given to another page - before newPage gets globalLatch back") {
                 then("newPage starts over: the id isn't cached any more, so it takes a frame like for any new page") {
-                    val (pool, disk) = newPool(poolSize = 3)
-                    pool.prepare(6)
-                    val stale = pool.stalePin(5)
-                    val allocation = pool.newPageInBackground(5)
-                    allocation.shouldStillBeWaiting("newPage(5) while page 5 is pinned") // was PAGE_IN_USE
+                    val (pool, disk) = newPool()
+                    pool.prepare()
+                    val stale = pool.stalePin(PAGE_ID)
+                    val allocation = pool.newPageInBackground(PAGE_ID)
+                    // was PAGE_IN_USE
+                    allocation.shouldStillBeWaiting("newPage($PAGE_ID) while page $PAGE_ID is pinned")
 
                     // Holding globalLatch keeps newPage from running between the unpin and the eviction.
                     val globalLatch = pool.globalLatchForTest()
                     globalLatch.lock()
                     try {
                         stale.close()
-                        pool.evict(5, 1L..4L)
+                        pool.evict(PAGE_ID, OTHER_PAGES)
                         withClue("setup: the old frame should hold another page now") {
-                            (stale.frame.pageId.get() == 5L) shouldBe false
+                            (stale.frame.pageId.get() == PAGE_ID) shouldBe false
                         }
                     } finally {
                         globalLatch.unlock()
                     }
 
-                    val lock = allocation.await()
-                    pool.shouldHandOutAWorkingPage(lock, 5, 1L..4L)
+                    val handedOut = allocation.await()
+                    pool.shouldHaveHandedOutAWorkingPage(handedOut, PAGE_ID, OTHER_PAGES)
                     disk.close()
                 }
             }
 
             `when`("the frame is evicted and the id is cached again in a frame someone else pins") {
                 then("newPage starts over and waits for that pin too, then uses that frame") {
-                    val (pool, disk) = newPool(poolSize = 3)
-                    pool.prepare(6)
-                    val stale = pool.stalePin(5)
-                    val allocation = pool.newPageInBackground(5)
-                    allocation.shouldStillBeWaiting("newPage(5) while page 5 is pinned") // was PAGE_IN_USE
+                    val (pool, disk) = newPool()
+                    pool.prepare()
+                    val stale = pool.stalePin(PAGE_ID)
+                    val allocation = pool.newPageInBackground(PAGE_ID)
+                    // was PAGE_IN_USE
+                    allocation.shouldStillBeWaiting("newPage($PAGE_ID) while page $PAGE_ID is pinned")
 
                     val globalLatch = pool.globalLatchForTest()
                     val secondStale: PageLock
                     globalLatch.lock()
                     try {
                         stale.close()
-                        pool.evict(5, 1L..4L)
-                        secondStale = pool.stalePin(5) // read back from disk, into whichever frame LRU gives
+                        pool.evict(PAGE_ID, OTHER_PAGES)
+                        secondStale = pool.stalePin(PAGE_ID) // read back from disk, into whichever frame LRU gives
                     } finally {
                         globalLatch.unlock()
                     }
 
                     allocation.awaitParkedOutside(globalLatch)
-                    // Not re-reading pageTable[5] and its frame's pin after waking up would go ahead here.
-                    allocation.shouldStillBeWaiting("newPage(5) after page 5 was cached again and pinned")
+                    // Not re-reading pageTable[PAGE_ID] and its frame's pin after waking up would go ahead here.
+                    allocation.shouldStillBeWaiting("newPage($PAGE_ID) after page $PAGE_ID was cached again and pinned")
 
                     secondStale.close()
-                    val lock = allocation.await()
-                    withClue("the frame page 5 lives in now is reused (#82)") {
-                        lock.frameId shouldBe secondStale.frameId
+                    val handedOut = allocation.await()
+                    withClue("the frame page $PAGE_ID lives in now is reused (#82)") {
+                        handedOut.frameId shouldBe secondStale.frameId
                     }
-                    pool.shouldHandOutAWorkingPage(lock, 5, 1L..4L)
+                    pool.shouldHaveHandedOutAWorkingPage(handedOut, PAGE_ID, OTHER_PAGES)
                     disk.close()
                 }
             }
         }
     }) {
+    /** What the background `newPage` saw, read on its own thread before it closed the page. */
+    private data class Allocation(val pageId: Long, val frameId: Int, val cachedFrameId: Int?, val pinCount: Int)
+
     private companion object {
+        const val SPEC_TIMEOUT_MILLIS = 60_000L
         const val MAX_CHURN_ROUNDS = 3
         const val NEW_MARKER = 555
+        const val MARKER_OFFSET = 64
+
+        /** Fewer frames than [OTHER_PAGES], so reading those evicts [PAGE_ID]. */
+        const val POOL_SIZE = 3
+        const val PAGE_COUNT = 6
+        const val PAGE_ID = 5L
+        val OTHER_PAGES = 1L..4L
     }
 }

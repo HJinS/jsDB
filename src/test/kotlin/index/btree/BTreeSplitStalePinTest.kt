@@ -55,7 +55,7 @@ import kotlin.uuid.Uuid
 @Tags(CONCURRENCY)
 class BTreeSplitStalePinTest :
     BehaviorSpec({
-        timeout = 60 * 1000L
+        timeout = SPEC_TIMEOUT_MILLIS
 
         val files = mutableListOf<File>()
         afterSpec { files.forEach { it.delete() } }
@@ -73,7 +73,9 @@ class BTreeSplitStalePinTest :
 
         fun newTree(): Fixture {
             val config =
-                SimpleConfig(StorageConfig(dbPath = "test-btree-split-stale-pin-${Uuid.random()}.db", poolSize = 1024))
+                SimpleConfig(
+                    StorageConfig(dbPath = "test-btree-split-stale-pin-${Uuid.random()}.db", poolSize = POOL_SIZE),
+                )
             files += File(config.storageConfig.dbPath)
             val disk = DiskManager(config.storageConfig, config.indexConfig)
             val pool = spyk(
@@ -81,7 +83,7 @@ class BTreeSplitStalePinTest :
                     disk,
                     FrameNodePolicy(config.storageConfig.midPointLruConfig),
                     config.indexConfig,
-                    1024,
+                    POOL_SIZE,
                 ),
             )
             MetaPageManager(pool).initialize()
@@ -169,4 +171,11 @@ class BTreeSplitStalePinTest :
                 }
             }
         }
-    })
+    }) {
+    private companion object {
+        const val SPEC_TIMEOUT_MILLIS = 60_000L
+
+        /** Big enough that nothing is evicted: the freed leaf's frame stays cached, as in #95. */
+        const val POOL_SIZE = 1024
+    }
+}
