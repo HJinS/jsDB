@@ -105,10 +105,6 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # 비차단: #106(https://github.com/HJinS/jsDB/issues/106)이 BTreeConcurrentScanTest에서 드물게 재현되는 동안
-    # 이 job이 실패해도 PR 전체 체크는 통과로 둡니다. 실패는 job 표시, 요약 표, artifact로 그대로 남습니다.
-    # #106을 고치면 이 줄과 아래 "Mark as non-blocking" step을 지워 다시 차단하게 합니다.
-    continue-on-error: true
     env:
       # 반복 횟수(기본 25). 바꾸려면 이 값을 고칩니다.
       # ubuntu-latest(4코어)에서 반복당 약 10~14초, 셋업·컴파일 약 1분이 걸립니다(55회에 약 13분).
@@ -139,16 +135,6 @@ jobs:
       - name: Summarize repetitions
         if: always()
         run: python3 .github/scripts/stress_summary.py >> "$GITHUB_STEP_SUMMARY"
-
-      # #106을 고치면 이 step도 지웁니다.
-      - name: Mark as non-blocking
-        if: always()
-        run: |
-          cat >> "$GITHUB_STEP_SUMMARY" <<'MD'
-
-          > **#106 고칠 때까지 비차단:** 이 job이 실패해도 PR은 막지 않습니다(`continue-on-error: true`).
-          > 실패한 반복은 위 표와 `stress-reports` artifact에서 확인하세요. https://github.com/HJinS/jsDB/issues/106
-          MD
 
       - name: Upload stress reports
         if: failure()
