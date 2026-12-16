@@ -27,11 +27,11 @@ repositories {
 val kotestVersion = "6.2.7"
 
 dependencies {
-    implementation("org.slf4j:slf4j-api:2.0.13")
+    implementation("org.slf4j:slf4j-api:2.0.20")
     implementation("org.apache.logging.log4j:log4j-core:2.26.1")
     implementation("org.apache.logging.log4j:log4j-slf4j2-impl:2.26.1")
 
-    implementation("io.github.oshai:kotlin-logging:8.0.4")
+    implementation("io.github.oshai:kotlin-logging:8.0.7")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.jetbrains.kotlin:kotlin-reflect:2.5.0")
