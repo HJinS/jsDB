@@ -102,7 +102,6 @@ Dashed arrows are paths that don't exist yet. For now, `PlanExecutionTest` runs 
 | [#67](https://github.com/HJinS/jsDB/issues/67) | TCP server that wraps the executor, accepts SQL, and returns results |
 | [#68](https://github.com/HJinS/jsDB/issues/68) | CLI client: a terminal REPL that prints results as tables |
 | [#70](https://github.com/HJinS/jsDB/issues/70) | `Table` / `DataBase` integration tests against a real `BTree`, `Cursor`, and latches |
-| [#106](https://github.com/HJinS/jsDB/issues/106) | Bug: when a freed page is handed out again while a stale pin remains, `newPage` throws `PAGE_IN_USE`, and during a split records can be lost |
 
 ## Scope and known limitations
 
@@ -117,7 +116,6 @@ Dashed arrows are paths that don't exist yet. For now, `PlanExecutionTest` runs 
 - **Index selection:** one index can narrow "equality columns + at most one range column". The planner handles the remaining conditions with `Filter`, and an `ORDER BY` the index can't produce (including mixed directions across columns) with `Sort`.
 - **Record size limit:** one index record may use up to 1/3 of the space a page has for records (1346 bytes on a 4 KB page, slot included). Larger records are rejected with `RECORD_TOO_LARGE`. There are no overflow pages ([#96](https://github.com/HJinS/jsDB/issues/96)).
 - **The B-tree never gets shorter:** the root page is never deleted, so after deleting almost every key the tree keeps its tallest height ([#99](https://github.com/HJinS/jsDB/issues/99)).
-- **Known concurrency bug:** [#106](https://github.com/HJinS/jsDB/issues/106) (see [Roadmap](#roadmap)).
 - **Catalog lookups:** `CatalogManager.getIndexes` scans the whole index catalog.
 
 ## Getting started
