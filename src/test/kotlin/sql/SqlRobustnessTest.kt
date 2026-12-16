@@ -67,6 +67,8 @@ private val SOUP = listOf(
     "<", ">", "!=", ".", "--c\n", "/*c*/",
 )
 
+// The \n, \t and \u0000 control characters are the point of this alphabet, so they stay escaped, not raw.
+@Suppress("StringShouldBeRawString")
 private const val CHARS = $$"abcXYZ_09 .'\"-/*<>=!|(),;\n\t$@é한😀\u0000"
 
 /** Prints [expr] as SQL with only the parentheses its precedence requires - the parser's inverse. */
