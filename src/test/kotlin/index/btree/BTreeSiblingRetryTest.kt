@@ -2,12 +2,14 @@ package index.btree
 
 import config.SimpleConfig
 import config.StorageConfig
+import helper.CONCURRENCY
 import helper.serializer.RowDataSerializerHelper
 import index.btree.node.InternalNode
 import index.btree.node.LeafNode
 import index.btree.node.Node
 import index.serializer.MultiColumnKeySerializer
 import io.kotest.assertions.withClue
+import io.kotest.core.annotation.Tags
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
@@ -40,6 +42,7 @@ import kotlin.uuid.Uuid
  * Trees are built in ascending key order with keys 0, 10, 20, ..., so every leaf is half full and every key between
  * two existing ones lands in a known leaf.
  */
+@Tags(CONCURRENCY)
 class BTreeSiblingRetryTest :
     BehaviorSpec({
         timeout = 60 * 1000L

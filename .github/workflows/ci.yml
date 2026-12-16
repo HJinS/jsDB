@@ -1,0 +1,163 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# 같은 브랜치(또는 PR)에서 새 실행이 시작되면 이전 실행을 취소합니다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ./gradlew check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # .sdkmanrc(java=25-librca)와 build.gradle.kts의 toolchain(25)에 맞춥니다.
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      # wrapper jar 체크섬을 검증하고 Gradle User Home을 캐시합니다.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          validate-wrappers: true
+
+      # check = 테스트 + ktlint + detekt + kover 검증.
+      # --continue: 한 태스크가 실패해도 나머지 검사와 리포트를 끝까지 만듭니다.
+      - name: Run checks
+        run: ./gradlew check koverHtmlReport --continue
+
+      - name: Upload test and lint reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: check-reports
+          path: |
+            build/reports/tests/
+            build/test-results/
+            build/reports/detekt/
+            build/reports/ktlint/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload coverage report
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kover-html
+          path: build/reports/kover/html/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # detekt 결과를 SARIF로 GitHub code scanning에 올려 PR의 Files changed와 Security 탭에서 보이게 합니다.
+  # baseline에 있는 기존 위반은 SARIF에도 나오지 않고, 새 위반만 올라갑니다.
+  detekt-sarif:
+    name: detekt SARIF
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          validate-wrappers: true
+
+      - name: Run detekt
+        run: ./gradlew detekt
+
+      # detekt가 새 위반으로 실패해도 결과는 올립니다.
+      - name: Upload SARIF to code scanning
+        if: ${{ !cancelled() && hashFiles('build/reports/detekt/detekt.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: build/reports/detekt/detekt.sarif
+          category: detekt
+
+  # 동시성 테스트(@Tags(CONCURRENCY), src/test/kotlin/helper/TestTags.kt)를 반복 실행해 드문 경쟁을 잡습니다.
+  # PR에서만 check와 병렬로 돕니다. 반복마다 JVM을 새로 띄우고 리포트를 따로 남깁니다.
+  stress:
+    name: 동시성 테스트 반복
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # 비차단: #106(https://github.com/HJinS/jsDB/issues/106)이 BTreeConcurrentScanTest에서 드물게 재현되는 동안
+    # 이 job이 실패해도 PR 전체 체크는 통과로 둡니다. 실패는 job 표시, 요약 표, artifact로 그대로 남습니다.
+    # #106을 고치면 이 줄과 아래 "Mark as non-blocking" step을 지워 다시 차단하게 합니다.
+    continue-on-error: true
+    env:
+      # 반복 횟수(기본 25). 바꾸려면 이 값을 고칩니다.
+      # ubuntu-latest(4코어)에서 반복당 약 10~14초, 셋업·컴파일 약 1분이 걸립니다(55회에 약 13분).
+      STRESS_REPEAT: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          validate-wrappers: true
+
+      # --continue: 한 반복이 실패해도 나머지 반복을 끝까지 돌립니다.
+      # shell: bash를 명시해야 pipefail이 켜져 tee 뒤에서도 Gradle의 실패가 step 실패가 됩니다.
+      - name: Run stress repetitions
+        shell: bash
+        run: |
+          mkdir -p build
+          ./gradlew stressTest -PstressRepeat="$STRESS_REPEAT" --continue 2>&1 | tee build/stress.log
+
+      - name: Summarize repetitions
+        if: always()
+        run: python3 .github/scripts/stress_summary.py >> "$GITHUB_STEP_SUMMARY"
+
+      # #106을 고치면 이 step도 지웁니다.
+      - name: Mark as non-blocking
+        if: always()
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'MD'
+
+          > **#106 고칠 때까지 비차단:** 이 job이 실패해도 PR은 막지 않습니다(`continue-on-error: true`).
+          > 실패한 반복은 위 표와 `stress-reports` artifact에서 확인하세요. https://github.com/HJinS/jsDB/issues/106
+          MD
+
+      - name: Upload stress reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: stress-reports
+          path: |
+            build/stress.log
+            build/reports/stress/
+            build/test-results/stress/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -4,6 +4,8 @@ import config.SimpleConfig
 import config.StorageConfig
 import exception.CatalogException
 import exception.DatabaseException
+import helper.CONCURRENCY
+import io.kotest.core.annotation.Tags
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
 import schema.ColumnType
@@ -28,6 +30,7 @@ import kotlin.uuid.Uuid
  * gone. A caller that always re-resolves via a fresh [DataBase.loadTable] is fully protected; one
  * that keeps reusing an old [Table] object across a drop is not - see the class's own doc.
  */
+@Tags(CONCURRENCY)
 class DataBaseConcurrencyTest :
     BehaviorSpec({
         timeout = 5 * 60 * 1000L // 5 minutes - deadlock / hang guard

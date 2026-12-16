@@ -2,6 +2,8 @@ package storage
 
 import config.SimpleConfig
 import config.StorageConfig
+import helper.CONCURRENCY
+import io.kotest.core.annotation.Tags
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -20,6 +22,7 @@ import kotlin.uuid.Uuid
  * #84: [BufferPoolManager.tryFetchPage] - [BufferPoolManager.fetchPage] that returns null instead of waiting for
  * another thread's latch, and leaves no pin behind when it does.
  */
+@Tags(CONCURRENCY)
 class BufferPoolTryFetchTest :
     BehaviorSpec({
         val files = mutableListOf<File>()

@@ -1,3 +1,4 @@
+import dev.detekt.gradle.Detekt
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -65,6 +66,44 @@ tasks.withType<Test>().configureEach {
     )
 }
 
+// --- Stress: repeat the race-sensitive specs to catch interleavings that a single run rarely hits ---
+// Targets: specs tagged @Tags(CONCURRENCY) (see src/test/kotlin/helper/TestTags.kt for the criterion).
+// Each repetition is its own Test task (stressTest1..N), so it runs in a fresh JVM and keeps its own reports:
+//   build/reports/stress/iteration-<i>, build/test-results/stress/iteration-<i>
+// Usage: ./gradlew stressTest -PstressRepeat=<N> --continue   (--continue runs every repetition even after a failure)
+val stressRepeat = providers.gradleProperty("stressRepeat").map(String::toInt).getOrElse(3)
+require(stressRepeat >= 1) { "stressRepeat must be >= 1, was $stressRepeat" }
+
+val stressIterations =
+    (1..stressRepeat).map { iteration ->
+        tasks.register<Test>("stressTest$iteration") {
+            group = "verification"
+            description = "Concurrency-tagged specs, repetition $iteration of $stressRepeat."
+            testClassesDirs = sourceSets.test.get().output.classesDirs
+            classpath = sourceSets.test.get().runtimeClasspath
+            systemProperty("kotest.tags", "Concurrency")
+            reports.html.outputLocation.set(layout.buildDirectory.dir("reports/stress/iteration-$iteration"))
+            reports.junitXml.outputLocation.set(layout.buildDirectory.dir("test-results/stress/iteration-$iteration"))
+            outputs.upToDateWhen { false }
+            if (iteration > 1) mustRunAfter("stressTest${iteration - 1}")
+        }
+    }
+
+tasks.register("stressTest") {
+    group = "verification"
+    description = "Runs the concurrency-tagged specs -PstressRepeat times (default $stressRepeat)."
+    dependsOn(stressIterations)
+}
+
+kover {
+    currentProject {
+        instrumentation {
+            // Coverage comes from `test`; the stress repetitions must not become dependencies of check/koverVerify.
+            disabledForTestTasks.addAll(stressIterations.map { it.name })
+        }
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_25)
@@ -88,4 +127,12 @@ detekt {
     buildUponDefaultConfig = true
     config.setFrom(files("config/detekt/detekt.yml"))
     baseline = file("config/detekt/baseline.xml")
+}
+
+tasks.withType<Detekt>().configureEach {
+    // CI uploads the SARIF report to GitHub code scanning; paths in it must be relative to the repository root.
+    basePath.set(rootDir.absolutePath)
+    reports {
+        sarif.required.set(true)
+    }
 }
