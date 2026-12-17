@@ -63,6 +63,9 @@ enum class ErrorCode(val sqlState: String) {
     NUMBER_OUT_OF_RANGE("22003"),
     UNEXPECTED_TOKEN("42601"),
     CHAINED_COMPARISON("42601"),
+
+    /** INSERT: a VALUES row doesn't have one value per target column (Postgres: 42601). */
+    INSERT_VALUE_COUNT_MISMATCH("42601"),
     NESTING_TOO_DEEP("54001"),
 
     // --- sql.expr: binding a parsed expression against a table's schema ---
