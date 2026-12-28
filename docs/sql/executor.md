@@ -291,7 +291,7 @@ UPDATE/DELETE에서 Plan → 인자 변환: `planScan`의 결과는 `Filter?(Ind
 
 ### 6. 확인 필요 / 관찰
 
-1. **`DataBase.createTable`은 검사 전에 카탈로그에 등록한다.** `registerNewTable`이 nullable PK 검사(`23502`)와 빈 PK의 `createIndex` 실패(`42P16`)보다 먼저 돈다. 실패하면 테이블 행이 카탈로그에 남아, 같은 이름으로 다시 만들면 `42P07`이 날 수 있다재현 확인 후 #126으로 올림(PK 인덱스 이름 충돌 `42710` 경로, `addColumn`의 같은 패턴 포함). #56은 실행기가 PK 개수·PK 컬럼 이름·중복을 미리 검사해서 피하고(D9), 근본 수정은 #126.
+1. ~~**`DataBase.createTable`은 검사 전에 카탈로그에 등록한다.**~~ #126에서 해결. `createTable`과 `addColumn`이 모든 검사를 카탈로그 쓰기 전에 한다(`docs/database/ddl-catalog-order.md`). 실행기의 PK 검사(D9)는 SQL 수준 오류를 내려고 남긴다.
 2. 이슈 본문의 "SqlState 활용" — 별도 `SqlState` 타입은 없고 `ErrorCode.sqlState`가 그 역할이다(D6).
 3. 이슈 본문의 "Project" — Plan에 노드가 없다(D4).
 4. 동시 DDL과 바인딩된 컬럼 위치(D5) — #56에서 한계로 둘지, `DataBase`에 문장 단위 잠금 입구를 만들지.
