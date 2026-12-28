@@ -4,7 +4,7 @@
 >
 > **상태: 준비만 됨.** 타입과 진입점은 `TODO("#56: ...")` 스텁이고, 테스트 64개는 지금 모두 실패한다. 아래 "설계 결정"은 정하지 않았고 추천만 적었다. 정하고 나면 이 문서의 해당 절을 "결정"으로 고친다.
 >
-> 힌트: [history/hints/ISSUE-56-executor.md](../../history/hints/ISSUE-56-executor.md)
+> 힌트: `history/hints/ISSUE-56-executor.md` (로컬 전용, git에 올리지 않음)
 
 ---
 
