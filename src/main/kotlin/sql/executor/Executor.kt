@@ -154,11 +154,32 @@ class Executor(private val db: DataBase) {
 
     /** CREATE TABLE, rules 3.3 (type names D7, PRIMARY KEY rules D9). */
     private fun executeCreateTable(createTable: CreateTable): UpdateResult {
+        val columnDefs = createTable.items.filterIsInstance<ColumnDef>()
+        val (pkColumns, pkName) = primaryKeyOf(createTable)
+        checkPrimaryKeyColumns(createTable.name, pkColumns, columnDefs.map { it.name }.toSet())
+
+        val rowColumns = columnDefs.map { def ->
+            val pkOrder = pkColumns.indexOf(def.name).takeIf { it >= 0 }
+            RowColumn(
+                name = def.name,
+                type = columnTypeOf(def.typeName),
+                nullable = !def.notNull && pkOrder == null,
+                primaryKeyOrder = pkOrder,
+            )
+        }
+        db.createTable(createTable.name, pkName, RowSchema(rowColumns))
+        return UpdateResult(0)
+    }
+
+    /**
+     * The table's primary key as (column names in key order, constraint name) - from the one table-level
+     * `[CONSTRAINT name] PRIMARY KEY (a, b)` or the one column marked `PRIMARY KEY` (no name). None or more than one
+     * declaration is `42P16` (D9), checked here so that `DataBase.createTable` never sees it (#126).
+     */
+    private fun primaryKeyOf(createTable: CreateTable): Pair<List<String>, String?> {
         val tableName = createTable.name
-        val items = createTable.items
-        val pkConstraints = items.filterIsInstance<PrimaryKeyConstraint>()
-        val pkColumnDefs = items.filterIsInstance<ColumnDef>().filter { it.primaryKey }
-        val columnDefs = items.filterIsInstance<ColumnDef>()
+        val pkConstraints = createTable.items.filterIsInstance<PrimaryKeyConstraint>()
+        val pkColumnDefs = createTable.items.filterIsInstance<ColumnDef>().filter { it.primaryKey }
         val pkDefCount = pkConstraints.size + pkColumnDefs.size
         requireOrThrow(pkDefCount >= 1) {
             DatabaseException(
@@ -181,11 +202,16 @@ class Executor(private val db: DataBase) {
                 ),
             )
         }
-        val (pkColumns, pkName) = pkConstraints.singleOrNull()
+        return pkConstraints.singleOrNull()
             ?.let { it.columns to it.name }
             ?: (listOf(pkColumnDefs.single().name) to null)
+    }
 
-        val columnNames = columnDefs.map { it.name }.toSet()
+    /**
+     * A table-level PRIMARY KEY may only name columns the table defines (`42703`), each once (`42701`). A column-level
+     * PRIMARY KEY always passes. Checked before `DataBase.createTable` so a failure leaves nothing behind (#126).
+     */
+    private fun checkPrimaryKeyColumns(tableName: String, pkColumns: List<String>, columnNames: Set<String>) {
         val unknownPkColumns = pkColumns.filter { it !in columnNames }
         requireOrThrow(unknownPkColumns.isEmpty()) {
             DatabaseException(
@@ -210,18 +236,6 @@ class Executor(private val db: DataBase) {
                 ),
             )
         }
-
-        val rowColumns = columnDefs.map { def ->
-            val pkOrder = pkColumns.indexOf(def.name).takeIf { it >= 0 }
-            RowColumn(
-                name = def.name,
-                type = columnTypeOf(def.typeName),
-                nullable = !def.notNull && pkOrder == null,
-                primaryKeyOrder = pkOrder,
-            )
-        }
-        db.createTable(tableName, pkName, RowSchema(rowColumns))
-        return UpdateResult(0)
     }
 
     private fun executeCreateIndex(createIndex: CreateIndex): UpdateResult {

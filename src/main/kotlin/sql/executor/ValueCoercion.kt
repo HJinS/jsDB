@@ -75,13 +75,21 @@ fun coerceValue(expr: Expr, column: RowColumn): Any? {
 
     return when (column.type) {
         ColumnType.BYTE -> wholeNumber(value, column, Byte.MIN_VALUE..Byte.MAX_VALUE).toByte()
+
         ColumnType.SHORT -> wholeNumber(value, column, Short.MIN_VALUE..Short.MAX_VALUE).toShort()
+
         ColumnType.INT -> wholeNumber(value, column, Int.MIN_VALUE..Int.MAX_VALUE).toInt()
+
         ColumnType.LONG -> wholeNumber(value, column)
+
         ColumnType.FLOAT -> number(value, column).toFloat().also { finite(it.isFinite(), value, column) }
+
         ColumnType.DOUBLE -> number(value, column).toDouble().also { finite(it.isFinite(), value, column) }
-        ColumnType.STRING -> value as? String ?: throw mismatch(value, column)
-        ColumnType.BOOLEAN -> value as? Boolean ?: throw mismatch(value, column)
+
+        ColumnType.STRING -> exact<String>(value, column)
+
+        ColumnType.BOOLEAN -> exact<Boolean>(value, column)
+
         ColumnType.LOCAL_DATE, ColumnType.LOCAL_DATE_TIME, ColumnType.INSTANT, ColumnType.UUID, ColumnType.BYTES ->
             throw unsupported("no literal syntax for a ${column.type} value (column '${column.name}')")
     }
@@ -113,6 +121,10 @@ private fun wholeNumber(value: Any, column: RowColumn, range: IntRange? = null):
     requireOrThrow(range == null || whole in range) { outOfRange(value, column) }
     return whole
 }
+
+/** [value] itself if it already is the [T] a STRING / BOOLEAN column stores (no conversion), else `42804`. */
+private inline fun <reified T : Any> exact(value: Any, column: RowColumn): T =
+    value as? T ?: throw mismatch(value, column)
 
 /** [value] as a [BigDecimal] for a FLOAT / DOUBLE column: an integer or decimal literal; anything else is `42804`. */
 private fun number(value: Any, column: RowColumn): BigDecimal = when (value) {
