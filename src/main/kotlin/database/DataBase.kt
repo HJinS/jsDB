@@ -13,7 +13,6 @@ import schema.IndexColumn
 import schema.IndexHandle
 import schema.IndexKeySchema
 import schema.Row
-import schema.RowColumn
 import schema.RowSchema
 import schema.toPrimaryRowSchema
 import schema.toRowColumn
@@ -346,8 +345,6 @@ class DataBase(private val config: SimpleConfig) {
                     ),
                 )
             }
-            val tableId = metaPageManager.getNextId(MetaPageOffset.NEXT_TABLE_ID)
-            val tableRow = catalogManager.registerNewTable(tableId, tableName, null)
             var primaryKeyColumns = columns.rowColumns.filter { it.primaryKeyOrder != null }
             val nullablePkColumns = primaryKeyColumns.filter { it.nullable }
             requireOrThrow(nullablePkColumns.isEmpty()) {
@@ -360,6 +357,26 @@ class DataBase(private val config: SimpleConfig) {
                     ),
                 )
             }
+            requireOrThrow(primaryKeyColumns.isNotEmpty()) {
+                DatabaseException(
+                    ErrorCode.INVALID_DEFINITION,
+                    SQLErrorDetail(
+                        reason = "a table needs at least one primary key column",
+                        entityType = EntityType.PRIMARY_KEY,
+                        tableName = tableName,
+                    ),
+                )
+            }
+            val primaryIdxName = primaryIdxName ?: PRIMARY_KEY_IDX_NAME_PREFIX.format(tableName)
+            requireOrThrow(catalogManager.resolveIndex(primaryIdxName) == null) {
+                DatabaseException(
+                    ErrorCode.DUPLICATE_OBJECT,
+                    SQLErrorDetail(entityType = EntityType.INDEX, entityName = primaryIdxName),
+                )
+            }
+
+            val tableId = metaPageManager.getNextId(MetaPageOffset.NEXT_TABLE_ID)
+            val tableRow = catalogManager.registerNewTable(tableId, tableName, null)
             for ((idx, column) in columns.rowColumns.withIndex()) {
                 createColumn(
                     tableRow.tableId,
@@ -375,7 +392,6 @@ class DataBase(private val config: SimpleConfig) {
                     primaryKeyColumns.map { IndexColumn(it.name, it.type, descending = false) },
                 )
 
-            val primaryIdxName = primaryIdxName ?: PRIMARY_KEY_IDX_NAME_PREFIX.format(tableName)
             val primaryIndex =
                 createIndex(
                     primaryIdxName,
@@ -405,39 +421,29 @@ class DataBase(private val config: SimpleConfig) {
 
     fun dropTable(tableName: String) {
         lock.write {
-            val tableData =
-                catalogManager.resolveTable(tableName)
-                    ?: throw CatalogException(
-                        ErrorCode.UNDEFINED_TABLE,
-                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
-                    )
-            val primaryIdxName =
-                tableData.primaryIndexName
-                    ?: throw DatabaseException(
-                        ErrorCode.UNDEFINED_OBJECT,
-                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName),
-                    )
+            val tableData = catalogManager.requireTable(tableName)
 
-            val primaryIdxHandle = loadIndex(primaryIdxName)
-
-            val secondaryIndexes =
-                catalogManager
+            tableData.primaryIndexName?.let { primaryIdxName ->
+                val primaryIdxHandle = loadIndex(primaryIdxName)
+                val secondaryIndexes = catalogManager
                     .getIndexes(tableName)
                     .filter { !it.isPrimary }
                     .map { loadIndex(it.indexName) }
 
-            secondaryIndexes.forEach { indexHandle ->
-                val indexName = indexHandle.metadata.indexName
-                val index = indexHandle.btree
-                index.destroy()
-                catalogManager.dropIndex(indexName)
+                secondaryIndexes.forEach { indexHandle ->
+                    val indexName = indexHandle.metadata.indexName
+                    val index = indexHandle.btree
+                    index.destroy()
+                    catalogManager.dropIndex(indexName)
+                }
+
+                primaryIdxHandle.btree.destroy()
+                catalogManager.dropIndex(primaryIdxName)
+                (secondaryIndexes + primaryIdxHandle).forEach { schemaRegistry.forgetIndex(it.metadata.indexId) }
             }
 
-            primaryIdxHandle.btree.destroy()
-            catalogManager.dropIndex(primaryIdxName)
             catalogManager.dropColumns(tableData.tableId)
             catalogManager.dropTable(tableData.tableName)
-            (secondaryIndexes + primaryIdxHandle).forEach { schemaRegistry.forgetIndex(it.metadata.indexId) }
             schemaRegistry.forgetTable(tableData.tableId)
         }
     }
@@ -484,6 +490,13 @@ class DataBase(private val config: SimpleConfig) {
         }
     }
 
+    /**
+     * Adds column [name] of [type] (a [schema.ColumnType] name) at the end of [tableName], filling every existing row
+     * with [defaultValue].
+     *
+     * Every check runs before the catalog changes (#126), including whether each rewritten row still fits a page:
+     * the rows are read twice, once to check and once to write, so a refused column leaves the table untouched.
+     */
     fun addColumn(tableName: String, name: String, type: String, nullable: Boolean, defaultValue: Any?) {
         lock.write {
             requireOrThrow(nullable || defaultValue != null) {
@@ -499,18 +512,8 @@ class DataBase(private val config: SimpleConfig) {
                     ),
                 )
             }
-            val tableData =
-                catalogManager.resolveTable(tableName)
-                    ?: throw CatalogException(
-                        ErrorCode.UNDEFINED_TABLE,
-                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
-                    )
-            val primaryIdxName =
-                tableData.primaryIndexName
-                    ?: throw DatabaseException(
-                        ErrorCode.UNDEFINED_OBJECT,
-                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName),
-                    )
+            val tableData = catalogManager.requireTable(tableName)
+            val primaryIdxName = tableData.requirePrimaryIndexName()
 
             val primaryIdxHandle = loadIndex(primaryIdxName)
             val tableId = tableData.tableId
@@ -527,23 +530,25 @@ class DataBase(private val config: SimpleConfig) {
                 )
             }
 
+            val columnType = parseColumnType(type, name, tableName)
+            requireDefaultFits(defaultValue, columnType, name, tableName)
+
             // Must be resolved before createColumn registers the new column below - otherwise this
             // would read the catalog's already-updated (N+1 column) state and misinterpret the still
             // N-column bytes actually on disk.
             val oldRowSchema = resolveIndexValueSchema(null, tableName, true)
 
-            val ordinal = columns.size
-            val columnRow = createColumn(tableId, ordinal, name, type, nullable)
+            val oldSerializer = BinaryRowSerializer(oldRowSchema)
+            val newSerializer = BinaryRowSerializer(oldRowSchema.withColumnAppended(name, columnType, nullable))
+            val reencode = { oldValueBytes: ByteArray ->
+                newSerializer.serialize(oldSerializer.deserialize(oldValueBytes).first + defaultValue)
+            }
 
             val primaryBTree = primaryIdxHandle.btree
-            val newRowSchema = appendColumnToSchema(oldRowSchema, columnRow)
-            val newSerializer = BinaryRowSerializer(newRowSchema)
-            val oldSerializer = BinaryRowSerializer(oldRowSchema)
+            primaryBTree.requireRecordsFit(reencode) // check only: nothing is written yet
+            createColumn(tableId, columns.size, name, type, nullable)
             primaryBTree.traverse().forEach { (key, oldValueBytes) ->
-                val oldValues = oldSerializer.deserialize(oldValueBytes).first
-                val newValues = oldValues + defaultValue
-                val newValueBytes = newSerializer.serialize(newValues)
-                primaryBTree.update(key, key, newValueBytes)
+                primaryBTree.update(key, key, reencode(oldValueBytes))
             }
             schemaRegistry.bumpVersion(tableId)
         }
@@ -551,18 +556,8 @@ class DataBase(private val config: SimpleConfig) {
 
     fun dropColumn(tableName: String, name: String) {
         lock.write {
-            val tableData =
-                catalogManager.resolveTable(tableName)
-                    ?: throw CatalogException(
-                        ErrorCode.UNDEFINED_TABLE,
-                        SQLErrorDetail(entityType = EntityType.TABLE, entityName = tableName),
-                    )
-            val primaryIdxName =
-                tableData.primaryIndexName
-                    ?: throw DatabaseException(
-                        ErrorCode.UNDEFINED_OBJECT,
-                        SQLErrorDetail(entityType = EntityType.PRIMARY_INDEX, tableName = tableName),
-                    )
+            val tableData = catalogManager.requireTable(tableName)
+            val primaryIdxName = tableData.requirePrimaryIndexName()
 
             val primaryIdxHandle = loadIndex(primaryIdxName)
             val tableId = tableData.tableId
@@ -601,7 +596,7 @@ class DataBase(private val config: SimpleConfig) {
 
             val primaryBTree = primaryIdxHandle.btree
             val oldRowSchema = resolveIndexValueSchema(null, tableName, true)
-            val newRowSchema = deleteColumnFromSchema(oldRowSchema, targetColumn.ordinal)
+            val newRowSchema = oldRowSchema.withColumnRemoved(targetColumn.ordinal)
             val newSerializer = BinaryRowSerializer(newRowSchema)
             val oldSerializer = BinaryRowSerializer(oldRowSchema)
             primaryBTree.traverse().forEach { (key, oldValueBytes) ->
@@ -671,20 +666,6 @@ class DataBase(private val config: SimpleConfig) {
                     )
             IndexKeySchema(primaryIndexRow.keyColumns).toPrimaryRowSchema()
         }
-
-    /** Builds the [RowSchema] that results from appending [newColumn] to [oldSchema]'s end. */
-    private fun appendColumnToSchema(oldSchema: RowSchema, newColumn: ColumnRow): RowSchema {
-        val newRowColumns = oldSchema.rowColumns.map { it.copy() }.toMutableList()
-        newRowColumns.addLast(RowColumn(newColumn.name, newColumn.type, newColumn.nullable, null))
-        return RowSchema(newRowColumns.toList())
-    }
-
-    /** Builds the [RowSchema] that results from deleting [ordinal]'th column from [oldSchema]. */
-    private fun deleteColumnFromSchema(oldSchema: RowSchema, ordinal: Int): RowSchema {
-        val newRowColumns = oldSchema.rowColumns.map { it.copy() }.toMutableList()
-        newRowColumns.removeAt(ordinal)
-        return RowSchema(newRowColumns.toList())
-    }
 
     /**
      * A [Table] that checks [tableId]'s schema version before every operation (#90). [tableName] is only used to

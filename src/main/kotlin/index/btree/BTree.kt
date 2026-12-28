@@ -94,8 +94,11 @@ class BTree(
      * */
     private val maxRecordSpace: Int = (indexConfig.pageSize - SlottedPage.HEADER_SIZE) / RECORD_SHARES_OF_PAGE
 
-    /** Refuses ([key], [value]) before anything changes if it, or [key] as a downlink, is over [maxRecordSpace]. */
-    private fun requireRecordFits(key: ByteArray, value: ByteArray) {
+    /**
+     * Refuses ([key], [value]) before anything changes if it, or [key] as a downlink, is over [maxRecordSpace].
+     * Also called from outside before a bulk rewrite (`DataBase.addColumn`), to refuse it before its first write.
+     */
+    internal fun requireRecordFits(key: ByteArray, value: ByteArray) {
         val leafRecordSpace = SlottedPage.getRequiredSpace(key, value)
         val downlinkSpace = SlottedPage.getRequiredSpace(key, ByteArray(Long.SIZE_BYTES))
         requireOrThrow(leafRecordSpace <= maxRecordSpace && downlinkSpace <= maxRecordSpace) {
