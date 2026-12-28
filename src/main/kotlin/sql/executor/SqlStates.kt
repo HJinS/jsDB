@@ -1,5 +1,8 @@
 package sql.executor
 
+import exception.CodedException
+import util.ErrorCode
+
 /**
  * The five-character SQLSTATE a client should see for [error], thrown while running a statement (#56).
  *
@@ -8,8 +11,11 @@ package sql.executor
  * (a JDK exception escaping from a bug, a [NotImplementedError], ...) - and whether a code is ever re-mapped at this
  * boundary. See "에러 매핑" in `docs/sql/executor.md`.
  *
- * **Stub.** Whether this stays a top-level function, becomes part of [Executor], or turns into an error
- * [StatementResult] is one of the open choices.
+ * Decided (D6-a): failures are thrown, and this is the one place that turns them into a SQLSTATE. A
+ * [CodedException] reports its own `code.sqlState` unchanged (no re-mapping at this boundary); anything else is a bug
+ * that escaped as a JDK exception, reported as [ErrorCode.UNEXPECTED] (`XX000`, internal_error).
  */
-@Suppress("UnusedParameter") // #56 stub
-fun sqlStateOf(error: Throwable): String = TODO("#56: map an engine exception to its SQLSTATE")
+fun sqlStateOf(error: Throwable): String = when (error) {
+    is CodedException -> error.code.sqlState
+    else -> ErrorCode.UNEXPECTED.sqlState
+}

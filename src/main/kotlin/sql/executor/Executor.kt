@@ -4,9 +4,14 @@ import database.DataBase
 import database.Table
 import exception.DatabaseException
 import schema.ColumnOrder
+import schema.IndexColumn
+import schema.IndexKeySchema
 import schema.Row
+import schema.RowColumn
+import schema.RowSchema
 import sql.SqlParser
 import sql.ast.AddColumn
+import sql.ast.ColumnDef
 import sql.ast.CreateIndex
 import sql.ast.CreateTable
 import sql.ast.Delete
@@ -15,6 +20,7 @@ import sql.ast.DropIndex
 import sql.ast.DropTable
 import sql.ast.Expr
 import sql.ast.Insert
+import sql.ast.PrimaryKeyConstraint
 import sql.ast.Select
 import sql.ast.Statement
 import sql.ast.Update
@@ -76,6 +82,11 @@ class Executor(private val db: DataBase) {
         return project(rows, select, table.rowSchema)
     }
 
+    /**
+     * INSERT, rules 3.3 and D8: every row's value count and value conversion are checked before the first row is
+     * written. Limitation: NOT NULL and PK / UNIQUE are checked per row by [Table.insertRow], so a failure there
+     * leaves the earlier rows in place (no WAL to roll them back).
+     */
     private fun executeInsert(insert: Insert): UpdateResult {
         val tableName = insert.table
         val table = db.loadTable(tableName)
@@ -142,28 +153,138 @@ class Executor(private val db: DataBase) {
     }
 
     /** CREATE TABLE, rules 3.3 (type names D7, PRIMARY KEY rules D9). */
-    @Suppress("UnusedParameter") // #56 stub
-    private fun executeCreateTable(createTable: CreateTable): UpdateResult = TODO("#56: CREATE TABLE")
+    private fun executeCreateTable(createTable: CreateTable): UpdateResult {
+        val tableName = createTable.name
+        val items = createTable.items
+        val pkConstraints = items.filterIsInstance<PrimaryKeyConstraint>()
+        val pkColumnDefs = items.filterIsInstance<ColumnDef>().filter { it.primaryKey }
+        val columnDefs = items.filterIsInstance<ColumnDef>()
+        val pkDefCount = pkConstraints.size + pkColumnDefs.size
+        requireOrThrow(pkDefCount >= 1) {
+            DatabaseException(
+                ErrorCode.INVALID_DEFINITION,
+                SQLErrorDetail(
+                    reason = "table must have a primary key",
+                    entityType = EntityType.PRIMARY_KEY,
+                    tableName = tableName,
+                ),
+            )
+        }
+        requireOrThrow(pkDefCount <= 1) {
+            DatabaseException(
+                ErrorCode.INVALID_DEFINITION,
+                SQLErrorDetail(
+                    reason = "multiple primary keys are not allowed; use PRIMARY KEY (a, b) for a composite key",
+                    entityType = EntityType.PRIMARY_KEY,
+                    tableName = tableName,
+                    columnNames = pkColumnDefs.map { it.name } + pkConstraints.flatMap { it.columns },
+                ),
+            )
+        }
+        val (pkColumns, pkName) = pkConstraints.singleOrNull()
+            ?.let { it.columns to it.name }
+            ?: (listOf(pkColumnDefs.single().name) to null)
 
-    /** CREATE [UNIQUE] INDEX, rules 3.3. */
-    @Suppress("UnusedParameter") // #56 stub
-    private fun executeCreateIndex(createIndex: CreateIndex): UpdateResult = TODO("#56: CREATE INDEX")
+        val columnNames = columnDefs.map { it.name }.toSet()
+        val unknownPkColumns = pkColumns.filter { it !in columnNames }
+        requireOrThrow(unknownPkColumns.isEmpty()) {
+            DatabaseException(
+                ErrorCode.UNDEFINED_COLUMN,
+                SQLErrorDetail(
+                    reason = "primary key names a column the table does not have",
+                    entityType = EntityType.COLUMN,
+                    tableName = tableName,
+                    columnNames = unknownPkColumns,
+                ),
+            )
+        }
+        val duplicatedPkColumns = pkColumns.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        requireOrThrow(duplicatedPkColumns.isEmpty()) {
+            DatabaseException(
+                ErrorCode.DUPLICATE_COLUMN,
+                SQLErrorDetail(
+                    reason = "column appears more than once in the primary key",
+                    entityType = EntityType.PRIMARY_KEY,
+                    tableName = tableName,
+                    columnNames = duplicatedPkColumns.toList(),
+                ),
+            )
+        }
 
-    /** DROP TABLE, rules 3.3. */
-    @Suppress("UnusedParameter") // #56 stub
-    private fun executeDropTable(dropTable: DropTable): UpdateResult = TODO("#56: DROP TABLE")
+        val rowColumns = columnDefs.map { def ->
+            val pkOrder = pkColumns.indexOf(def.name).takeIf { it >= 0 }
+            RowColumn(
+                name = def.name,
+                type = columnTypeOf(def.typeName),
+                nullable = !def.notNull && pkOrder == null,
+                primaryKeyOrder = pkOrder,
+            )
+        }
+        db.createTable(tableName, pkName, RowSchema(rowColumns))
+        return UpdateResult(0)
+    }
 
-    /** DROP INDEX, rules 3.3. */
-    @Suppress("UnusedParameter") // #56 stub
-    private fun executeDropIndex(dropIndex: DropIndex): UpdateResult = TODO("#56: DROP INDEX")
+    private fun executeCreateIndex(createIndex: CreateIndex): UpdateResult {
+        val tableName = createIndex.table
+        val table = db.loadTable(tableName)
+        val rowSchema = table.rowSchema
+        val columnDefs = createIndex.columns
+        val indexKeySchema = IndexKeySchema(
+            columnDefs.map { def ->
+                IndexColumn(
+                    def.column,
+                    rowSchema.rowColumns[rowSchema.columnIndex(def.column)].type,
+                    def.descending,
+                    null,
+                    null,
+                )
+            },
+        )
+        db.createIndex(
+            createIndex.name,
+            table.indexes.first {
+                it.isPrimary
+            }.indexName,
+            tableName,
+            false,
+            createIndex.unique,
+            indexKeySchema,
+        )
+        return UpdateResult(0)
+    }
 
-    /** ALTER TABLE ... ADD COLUMN, rules 3.3 (type names D7). */
-    @Suppress("UnusedParameter") // #56 stub
-    private fun executeAddColumn(addColumn: AddColumn): UpdateResult = TODO("#56: ALTER TABLE ADD COLUMN")
+    private fun executeDropTable(dropTable: DropTable): UpdateResult {
+        db.dropTable(dropTable.name)
+        return UpdateResult(0)
+    }
 
-    /** ALTER TABLE ... DROP COLUMN, rules 3.3. */
-    @Suppress("UnusedParameter") // #56 stub
-    private fun executeDropColumn(dropColumn: DropColumn): UpdateResult = TODO("#56: ALTER TABLE DROP COLUMN")
+    private fun executeDropIndex(dropIndex: DropIndex): UpdateResult {
+        db.dropIndex(dropIndex.name)
+        return UpdateResult(0)
+    }
+
+    private fun executeAddColumn(addColumn: AddColumn): UpdateResult {
+        val tableName = addColumn.table
+        val column = addColumn.column
+        requireOrThrow(!column.primaryKey) {
+            DatabaseException(
+                ErrorCode.FEATURE_NOT_SUPPORTED,
+                SQLErrorDetail(
+                    reason = "ALTER TABLE ADD COLUMN cannot add a PRIMARY KEY column",
+                    entityType = EntityType.COLUMN,
+                    entityName = column.name,
+                    tableName = tableName,
+                ),
+            )
+        }
+        db.addColumn(tableName, column.name, columnTypeOf(column.typeName).name, !column.notNull, null)
+        return UpdateResult(0)
+    }
+
+    private fun executeDropColumn(dropColumn: DropColumn): UpdateResult {
+        db.dropColumn(dropColumn.table, dropColumn.column)
+        return UpdateResult(0)
+    }
 
     private fun scanTargetOf(table: Table, where: Expr?): ScanTarget {
         val predicate = where?.let { bind(it, table.rowSchema) }

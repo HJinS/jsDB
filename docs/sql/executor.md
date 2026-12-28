@@ -130,12 +130,32 @@ data class UpdateResult(val affectedRows: Int) : StatementResult
 | b. 실행기가 모든 예외를 `SqlException(sqlState, message, cause)` 하나로 감싸 던짐 | 바깥(#67)이 예외 타입 하나만 알면 됨 | 감싸는 코드가 한 겹 더. 원래 예외는 `cause`로 |
 | c. 던지지 않고 `StatementResult`에 `ErrorResult(sqlState, message)` 추가 | 프로토콜 응답과 모양이 같음 | 성공 경로 코드가 매번 결과를 검사해야 함. Kotlin에선 예외가 더 자연스럽다 |
 
-**추천: a.** #67에서 프로토콜 `ErrorResponse`를 만들 때 b나 c로 바꿔도 테스트는 `ExecutorFixture.failingState` 한 줄만 고치면 된다. `CodedException`이 아닌 것(버그로 새어 나온 `ClassCastException`, `IllegalArgumentException` 등)은 `XX000`(internal_error)으로.
+**정함: a** (`SqlStates.kt`의 `sqlStateOf`). #67에서 프로토콜 `ErrorResponse`를 만들 때 b나 c로 바꿔도 테스트는 `ExecutorFixture.failingState` 한 줄만 고치면 된다. `CodedException`이 아닌 것(버그로 새어 나온 `ClassCastException`, `IllegalArgumentException` 등)은 `ErrorCode.UNEXPECTED.sqlState`(`XX000`, internal_error)로. `UNEXPECTED`는 이때 공용 코드로 옮겼다(`ErrorCode.kt` 맨 위 common 구역).
 
 #### D7. 타입 이름과 값 변환
 
 - `ColumnDef.typeName`은 소문자 문자열(`"int"`). 선택지: (a) `ColumnType` 이름만(`int`, `long`, `string`, `boolean`, `byte`, `short`, `float`, `double`, `local_date`, ...). (b) (a) + SQL 별칭(`integer`, `bigint`, `smallint`, `text`, `varchar`, `bool`, `real`, `double precision`는 두 단어라 파서가 못 받음).
-- **추천: (a) + 흔한 별칭 몇 개**(`integer`→INT, `bigint`→LONG, `text`/`varchar`→STRING, `bool`→BOOLEAN). 테스트는 (a)의 `int`, `string`, `boolean`만 쓴다. 모르는 이름은 `42704`(UNDEFINED_OBJECT, Postgres의 "type ... does not exist"와 같은 코드).
+- **정함: (a) + 별칭 표**(`ValueCoercion.kt`의 `TYPE_ALIASES`). 별칭을 먼저 보고, 없으면 `ColumnType` 이름(대소문자 무시)으로 찾는다. 모르는 이름은 `42704`(UNDEFINED_OBJECT, Postgres의 "type ... does not exist"와 같은 코드). 테스트는 (a)의 `int`, `string`, `boolean`만 쓴다.
+
+  | ColumnType | 별칭 |
+  |---|---|
+  | INT | `integer`, `int4` |
+  | LONG | `bigint`, `int8` |
+  | SHORT | `smallint`, `int2` |
+  | BYTE | `tinyint` (MySQL) |
+  | FLOAT | `real`, `float4` |
+  | DOUBLE | `float8` |
+  | STRING | `text`, `varchar` |
+  | BOOLEAN | `bool` |
+  | LOCAL_DATE | `date` |
+  | LOCAL_DATE_TIME | `timestamp` |
+  | INSTANT | `timestamptz` |
+  | BYTES | `bytea`, `blob` |
+
+  - 한 단어 이름만: 파서가 타입 이름을 식별자 하나로 읽으므로 `double precision`, `character varying`, `varchar(255)`는 파싱에서 `42601`.
+  - `float`는 별칭이 아니라 `ColumnType.FLOAT`(32비트). Postgres의 `float`(= `double precision`, 64비트)와 다르다.
+  - `char`는 넣지 않음: 고정 길이·공백 채움 의미가 STRING과 다르다.
+  - 날짜·UUID·바이트 타입은 컬럼은 만들 수 있지만 값 리터럴 문법이 없어 INSERT/SET 값은 `0A000`(아래 값 변환).
 - **주의**: `DataBase.addColumn(type: String)`은 타입을 문자열로 받아 카탈로그에 그대로 저장하고, 나중에 `ColumnType.valueOf(...)`로 읽는다. 그래서 `ColumnType.INT.name`(대문자 `"INT"`)을 넘겨야 한다.
 - 값 변환(INSERT 값, SET 값): 파서는 숫자를 `Long`/`BigDecimal`로만 만든다. 컬럼이 `INT`면 `Int`로 바꿔야 저장된다(직렬화기가 컬럼 타입으로 캐스팅한다 — `coerceLiteral` KDoc 참고). 규칙 추천:
   - 정수 컬럼 ← 정수 리터럴: 범위 안이면 변환, 밖이면 `22003`(NUMBER_OUT_OF_RANGE).
@@ -148,9 +168,10 @@ data class UpdateResult(val affectedRows: Int) : StatementResult
 
 #### D8. 여러 행 INSERT의 원자성
 
-- `Table.insertRow`는 행 하나 단위다. `INSERT ... VALUES (1), (1)`에서 두 번째가 `23505`로 실패하면 첫 번째는 이미 들어가 있다. WAL이 없어서(#47) 되돌릴 방법이 없다.
+- `Table.insertRow`는 행 하나 단위다. `INSERT ... VALUES (1), (1)`에서 두 번째가 `23505`로 실패하면 첫 번째는 이미 들어가 있다. WAL이 없어서 되돌릴 방법이 없다(버그가 아니라 한계).
 - 선택지: (a) 그대로(앞 행은 남음). (b) 모든 행을 먼저 변환·검사(개수, 타입, NOT NULL)한 뒤 넣기 → 타입·개수 오류로는 부분 삽입이 생기지 않음. 중복 키는 여전히 중간에 터질 수 있음.
-- **추천: (b)**, 그리고 남는 한계(중복 키는 부분 삽입)를 KDoc에 적기. `Table.updateWhere`가 "Validation before any write"로 같은 방향을 택했다.
+- **정함: (b)** (`Executor.executeInsert`). 값 개수(`42601`)와 값 변환(`42804`/`22003`/`0A000`)은 모든 행을 먼저 끝낸 뒤 넣는다. `Table.updateWhere`가 "Validation before any write"로 같은 방향을 택했다.
+- 남는 한계(KDoc에도 적음): NOT NULL(`23502`)과 PK/UNIQUE 중복(`23505`)은 `Table.insertRow`가 행마다 검사하므로, 중간 행에서 실패하면 앞 행들은 남는다.
 
 #### D9. PRIMARY KEY 규칙
 
@@ -270,8 +291,8 @@ UPDATE/DELETE에서 Plan → 인자 변환: `planScan`의 결과는 `Filter?(Ind
 
 ### 6. 확인 필요 / 관찰
 
-1. **`DataBase.createTable`은 검사 전에 카탈로그에 등록한다.** `registerNewTable`이 nullable PK 검사(`23502`)와 빈 PK의 `createIndex` 실패(`42P16`)보다 먼저 돈다. 실패하면 테이블 행이 카탈로그에 남아, 같은 이름으로 다시 만들면 `42P07`이 날 수 있다(코드를 읽고 판단, 재현은 안 함). #56은 실행기가 미리 검사해서 피하고(D9), 근본 수정은 별도 이슈 후보.
+1. **`DataBase.createTable`은 검사 전에 카탈로그에 등록한다.** `registerNewTable`이 nullable PK 검사(`23502`)와 빈 PK의 `createIndex` 실패(`42P16`)보다 먼저 돈다. 실패하면 테이블 행이 카탈로그에 남아, 같은 이름으로 다시 만들면 `42P07`이 날 수 있다재현 확인 후 #126으로 올림(PK 인덱스 이름 충돌 `42710` 경로, `addColumn`의 같은 패턴 포함). #56은 실행기가 PK 개수·PK 컬럼 이름·중복을 미리 검사해서 피하고(D9), 근본 수정은 #126.
 2. 이슈 본문의 "SqlState 활용" — 별도 `SqlState` 타입은 없고 `ErrorCode.sqlState`가 그 역할이다(D6).
 3. 이슈 본문의 "Project" — Plan에 노드가 없다(D4).
 4. 동시 DDL과 바인딩된 컬럼 위치(D5) — #56에서 한계로 둘지, `DataBase`에 문장 단위 잠금 입구를 만들지.
-5. DDL 결과 모양(D3), 타입 별칭(D7), 값 개수 불일치·PK 없음의 SQLSTATE(4절 "추천") — 테스트는 추천값으로 적혀 있으니 다르게 정하면 `ExecutorErrorTest`의 해당 줄을 고친다.
+5. DDL 결과 모양(D3), 값 개수 불일치·PK 없음의 SQLSTATE(4절 "추천") — 테스트는 추천값으로 적혀 있으니 다르게 정하면 `ExecutorErrorTest`의 해당 줄을 고친다.
