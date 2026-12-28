@@ -94,3 +94,6 @@ bin
 .gemini/
 .claude/
 .superpowers/
+
+# Learning-mode hints (local only)
+history/hints/

@@ -199,7 +199,7 @@ dirty 여부:
 - `BTreeSplitStalePinTest`: leaf split이 해제된 번호를 받을 때 낡은 pin이 있으면, #106 전에는 split이 옮긴 레코드가 사라졌다(64개 중 32개). 이제 split의 `newPage`가 기다리고, 테스트가 pin을 내리면 모든 키가 남는다.
 - `BufferPoolPageReuseTest` "still pinned by someone else": 같은 스레드가 pin을 쥔 채 `newPage`를 부른다. 아무도 pin을 내리지 않으므로 500ms를 기다린 뒤 `PAGE_IN_USE`를 받는다.
 
-단계별 힌트: [history/hints/ISSUE-106-newpage-stale-pin.md](../../history/hints/ISSUE-106-newpage-stale-pin.md)
+단계별 힌트: `history/hints/ISSUE-106-newpage-stale-pin.md` (로컬 전용, git에 올리지 않음)
 
 ---
 
