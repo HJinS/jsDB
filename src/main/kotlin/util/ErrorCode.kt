@@ -17,10 +17,18 @@ package util
  *   object, invalid definition.
  * - 54 (Program Limit Exceeded): a statement too complex to process (e.g. nested too deeply), or a record too big
  *   to store.
- * - XX (Internal Error): a storage-engine- or index-internal failure, or corrupted stored data -
- *   not a SQL-semantic condition a caller's query can trigger through normal use.
+ * - XX (Internal Error): a broken invariant in any layer (a state the code assumes can't happen), a
+ *   storage-engine- or index-internal failure, or corrupted stored data - not a SQL-semantic condition a caller's
+ *   query can trigger through normal use.
  */
 enum class ErrorCode(val sqlState: String) {
+    // --- common: any layer ---
+    /**
+     * A state the code assumes can't happen (a bug), in any layer. Also the SQLSTATE the SQL boundary
+     * (`sql.executor.sqlStateOf`) reports for an exception that carries no [ErrorCode].
+     */
+    UNEXPECTED("XX000"),
+
     // --- database.Table ---
     ROW_NOT_FOUND("02000"),
     PRIMARY_KEY_UPDATE_NOT_SUPPORTED("0A000"),
@@ -63,6 +71,9 @@ enum class ErrorCode(val sqlState: String) {
     NUMBER_OUT_OF_RANGE("22003"),
     UNEXPECTED_TOKEN("42601"),
     CHAINED_COMPARISON("42601"),
+
+    /** INSERT: a VALUES row doesn't have one value per target column (Postgres: 42601). */
+    INSERT_VALUE_COUNT_MISMATCH("42601"),
     NESTING_TOO_DEEP("54001"),
 
     // --- sql.expr: binding a parsed expression against a table's schema ---
@@ -101,7 +112,6 @@ enum class ErrorCode(val sqlState: String) {
     LRU_EVICT("XX000"),
     PAGE_NOT_FOUND_IN_CACHE("XX000"),
     PAGE_IN_USE("XX000"),
-    UNEXPECTED("XX000"),
     SLOT_OUT_OF_BOUND("XX000"),
     SLOT_SHIFT("XX000"),
     PAGE_FULL("XX000"),
