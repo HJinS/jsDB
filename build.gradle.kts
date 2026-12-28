@@ -24,7 +24,7 @@ repositories {
     mavenCentral()
 }
 
-val kotestVersion = "6.2.7"
+val kotestVersion = "6.3.0"
 
 dependencies {
     implementation("org.slf4j:slf4j-api:2.0.20")
