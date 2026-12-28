@@ -174,7 +174,8 @@ class Executor(private val db: DataBase) {
     /**
      * The table's primary key as (column names in key order, constraint name) - from the one table-level
      * `[CONSTRAINT name] PRIMARY KEY (a, b)` or the one column marked `PRIMARY KEY` (no name). None or more than one
-     * declaration is `42P16` (D9), checked here so that `DataBase.createTable` never sees it (#126).
+     * declaration is `42P16` (D9). `DataBase.createTable` checks an empty key again, but only this layer sees the
+     * SQL declarations, so only it can tell "none" from "more than one".
      */
     private fun primaryKeyOf(createTable: CreateTable): Pair<List<String>, String?> {
         val tableName = createTable.name
@@ -209,7 +210,7 @@ class Executor(private val db: DataBase) {
 
     /**
      * A table-level PRIMARY KEY may only name columns the table defines (`42703`), each once (`42701`). A column-level
-     * PRIMARY KEY always passes. Checked before `DataBase.createTable` so a failure leaves nothing behind (#126).
+     * PRIMARY KEY always passes. `DataBase.createTable` gets column definitions only, so it can't report these.
      */
     private fun checkPrimaryKeyColumns(tableName: String, pkColumns: List<String>, columnNames: Set<String>) {
         val unknownPkColumns = pkColumns.filter { it !in columnNames }
