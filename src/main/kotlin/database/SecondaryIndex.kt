@@ -3,6 +3,8 @@ package database
 import index.btree.BTree
 import schema.IndexHandle
 import schema.Row
+import util.requireOrThrow
+import java.nio.ByteBuffer
 
 /**
  * One row's change as a unique check sees it: [before] is null for an INSERT, the row as stored for an UPDATE.
@@ -18,18 +20,18 @@ data class RowChange(val before: Row?, val after: Row)
  * Nothing here takes a lock or checks NOT NULL / the primary key; `Table` still does that, in the same order as today
  * (see `docs/database/index-entry.md`, "누가 누구를 부르나").
  */
-class SecondaryIndex(
-    val layout: SecondaryIndexLayout,
-    @Suppress("UnusedPrivateProperty") // #135 stub: used once the functions below are implemented
-    private val btree: BTree,
-) {
+class SecondaryIndex(val layout: SecondaryIndexLayout, private val btree: BTree) {
     /** Adds [row]'s entry (`Table.insertRow`'s write phase). No check: run [checkUnique] first. */
-    @Suppress("UnusedParameter") // #135 stub
-    fun insert(row: Row): Unit = TODO("#135: btree.insert with layout.entryOf(row)")
+    fun insert(row: Row) {
+        val entry = layout.entryOf(row)
+        btree.insert(entry.key, entry.value)
+    }
 
     /** Removes [row]'s entry by its key (`Table.deleteRow`). [row] must be the row as stored. */
-    @Suppress("UnusedParameter") // #135 stub
-    fun delete(row: Row): Unit = TODO("#135: btree.delete with layout.entryOf(row).key")
+    fun delete(row: Row) {
+        val entry = layout.entryOf(row)
+        btree.delete(entry.key)
+    }
 
     /**
      * Moves the entry from [before] to [after] (`Table.updateRow`'s write phase):
@@ -39,9 +41,16 @@ class SecondaryIndex(
      *
      * No check: run [checkUnique] first.
      */
-    @Suppress("UnusedParameter") // #135 stub
-    fun replace(before: Row, after: Row): Unit =
-        TODO("#135: update in place when the key is unchanged, else delete + insert")
+    fun replace(before: Row, after: Row) {
+        val beforeEntry = layout.entryOf(before)
+        val afterEntry = layout.entryOf(after)
+        if (beforeEntry.key.contentEquals(afterEntry.key)) {
+            btree.update(beforeEntry.key, beforeEntry.key, afterEntry.value)
+        } else {
+            btree.delete(beforeEntry.key)
+            btree.insert(afterEntry.key, afterEntry.value)
+        }
+    }
 
     /**
      * Rejects [changes] if any of them would give this (unique) index a key it already holds, or two of them the same
@@ -54,14 +63,24 @@ class SecondaryIndex(
      *
      * @throws exception.TableException ([util.ErrorCode.UNIQUE_VIOLATION]) from [SecondaryIndexLayout.uniqueViolation].
      */
-    @Suppress("UnusedParameter") // #135 stub
-    fun checkUnique(changes: List<RowChange>): Unit =
-        TODO("#135: skip unchanged keys, then require each new key to be new to claimedKeys and absent from btree")
+    fun checkUnique(changes: List<RowChange>) {
+        if (!layout.isUnique) return
+        val claimedKeys = HashSet<ByteBuffer>()
+        for ((before, after) in changes) {
+            val afterEntry = layout.entryOf(after)
+            if (before != null && layout.entryOf(before).key.contentEquals(afterEntry.key)) continue
+            requireOrThrow(
+                claimedKeys.add(ByteBuffer.wrap(afterEntry.key)) &&
+                    btree.search(afterEntry.key) == null,
+            ) {
+                layout.uniqueViolation()
+            }
+        }
+    }
 
     companion object {
         /** The secondary index [handle] of a table whose primary index is [primary]. */
-        @Suppress("UnusedParameter") // #135 stub
         fun of(handle: IndexHandle, primary: IndexHandle): SecondaryIndex =
-            TODO("#135: SecondaryIndex(SecondaryIndexLayout.of(handle, primary), handle.btree)")
+            SecondaryIndex(SecondaryIndexLayout.of(handle, primary), handle.btree)
     }
 }
