@@ -6,12 +6,24 @@ import index.serializer.ValueSerializer
 import schema.IndexHandle
 import schema.Row
 import util.EntityType
+import util.ErrorCode
+import util.SQLErrorDetail
+import util.requireOrThrow
+import java.util.Arrays
 
 /**
  * One record of a secondary index's BTree, already in bytes: [key] is what the tree sorts by, [value] is what it
- * stores next to it. Arrays compare by reference, so compare entries with `contentEquals` on each field.
+ * stores next to it. [equals]/[hashCode] compare the bytes' contents (a plain data class would compare the arrays by
+ * reference); don't change either array after building an entry, or its hash changes with it.
  */
-class IndexEntry(val key: ByteArray, val value: ByteArray)
+data class IndexEntry(val key: ByteArray, val value: ByteArray) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is IndexEntry && key.contentEquals(other.key) && value.contentEquals(other.value))
+
+    override fun hashCode(): Int = 31 * key.contentHashCode() + value.contentHashCode()
+
+    override fun toString(): String = "IndexEntry(key=${key.toHexString()}, value=${value.toHexString()})"
+}
 
 /**
  * #135: the one place that knows what a secondary index's entries look like - which bytes the key is, what goes into
@@ -35,11 +47,8 @@ class SecondaryIndexLayout(
     val indexName: String,
     val isUnique: Boolean,
     val keyColumnNames: List<String>,
-    @Suppress("UnusedPrivateProperty") // #135 stub: used once entryOf is implemented
     private val keySerializer: KeySerializer<List<Any?>>,
-    @Suppress("UnusedPrivateProperty") // #135 stub
     private val valueSerializer: ValueSerializer<List<Any?>>,
-    @Suppress("UnusedPrivateProperty") // #135 stub
     private val primary: IndexHandle,
 ) {
     /**
@@ -47,8 +56,10 @@ class SecondaryIndexLayout(
      * backfill build today by hand. A NULL key column is encoded like any other value (the key serializer's NULL
      * byte), so two rows with NULL there get byte-equal keys.
      */
-    @Suppress("UnusedParameter") // #135 stub
-    fun entryOf(row: Row): IndexEntry = TODO("#135: serialize the key columns of row, and the primary key as value")
+    fun entryOf(row: Row): IndexEntry = IndexEntry(
+        key = keySerializer.serialize(keyValuesOf(row)),
+        value = valueSerializer.serialize(primaryKeyValuesOf(row)),
+    )
 
     /**
      * The primary-tree key bytes [entry] points at, ready for `primary.btree.search` - what `Table.extractData` does
@@ -57,9 +68,10 @@ class SecondaryIndexLayout(
      * Returns bytes, not values, on purpose: #125's non-unique key carries those bytes itself, and decoding a key back
      * to values is lossy for collated strings (see `schema.IndexColumn.collation`).
      */
-    @Suppress("UnusedParameter") // #135 stub
-    fun primaryKeyBytesOf(entry: IndexEntry): ByteArray =
-        TODO("#135: decode the primary key from entry.value, then serialize it with primary's key serializer")
+    fun primaryKeyBytesOf(entry: IndexEntry): ByteArray {
+        val primaryKey = valueSerializer.deserialize(entry.value).first
+        return primary.keySerializer.serialize(primaryKey)
+    }
 
     /**
      * [entryOf] for every row in [rows], in the same order, after checking - if [isUnique] - that no two of them share
@@ -70,20 +82,47 @@ class SecondaryIndexLayout(
      * @throws TableException ([util.ErrorCode.UNIQUE_VIOLATION]) from [uniqueViolation], with a reason saying the
      *   existing rows already clash, before anything is written.
      */
-    @Suppress("UnusedParameter") // #135 stub
-    fun entriesForBackfill(rows: List<Row>): List<IndexEntry> =
-        TODO("#135: build every entry, then reject byte-equal keys among rows whose key columns are all non-null")
+    fun entriesForBackfill(rows: List<Row>): List<IndexEntry> {
+        val entriesWithNullFlag = rows.map { row ->
+            val entry = entryOf(row)
+            val hasNullKey = keyValuesOf(row).any { it == null }
+            entry to hasNullKey
+        }
+        if (isUnique) {
+            // NULL is never considered equal to another NULL for uniqueness (standard SQL
+            // semantics: NULL != NULL) - only compare entries where every key column is
+            // non-null, so rows that are merely both-NULL don't falsely collide.
+            val sortedKeys = entriesWithNullFlag
+                .filter { (_, hasNullKey) -> !hasNullKey }
+                .map { (entry, _) -> entry.key }
+                .sortedWith(Arrays::compareUnsigned)
+            for (i in 1 until sortedKeys.size) {
+                requireOrThrow(!(sortedKeys[i - 1] contentEquals sortedKeys[i])) {
+                    uniqueViolation("Existing rows already violate uniqueness on this column set.")
+                }
+            }
+        }
+        return entriesWithNullFlag.map { (entry, _) -> entry }
+    }
 
     /** The `23505` error for this index, the same one INSERT, UPDATE and the backfill throw today. */
-    @Suppress("UnusedParameter") // #135 stub
     fun uniqueViolation(reason: String? = null): TableException =
-        TODO("#135: uniqueViolation(EntityType.INDEX, indexName, table name, keyColumnNames, reason)")
+        uniqueViolation(EntityType.INDEX, indexName, primary.metadata.tableName, keyColumnNames, reason)
+
+    private fun keyValuesOf(row: Row): List<Any?> = keyColumnNames.map { row[it] }
+
+    private fun primaryKeyValuesOf(row: Row): List<Any?> = primary.extractKey(row)
 
     companion object {
         /** The layout of an already-built secondary index ([handle] must not be the primary index). */
-        @Suppress("UnusedParameter") // #135 stub
-        fun of(handle: IndexHandle, primary: IndexHandle): SecondaryIndexLayout =
-            TODO("#135: take name, uniqueness, columns and serializers from handle")
+        fun of(handle: IndexHandle, primary: IndexHandle): SecondaryIndexLayout = SecondaryIndexLayout(
+            handle.metadata.indexName,
+            handle.metadata.isUnique,
+            handle.columnNames,
+            handle.keySerializer,
+            handle.valueSerializer,
+            primary,
+        )
     }
 }
 
@@ -92,11 +131,19 @@ class SecondaryIndexLayout(
  * [EntityType.PRIMARY_INDEX] for `Table.insertRow`'s primary-key check and [EntityType.INDEX] for a secondary index.
  * [reason] is only set by the `createIndex` backfill today.
  */
-@Suppress("UnusedParameter") // #135 stub
 fun uniqueViolation(
     entityType: EntityType,
     indexName: String,
     tableName: String,
     columnNames: List<String>,
     reason: String? = null,
-): TableException = TODO("#135: TableException(UNIQUE_VIOLATION, SQLErrorDetail(...))")
+): TableException = TableException(
+    ErrorCode.UNIQUE_VIOLATION,
+    SQLErrorDetail(
+        entityType = entityType,
+        entityName = indexName,
+        tableName = tableName,
+        columnNames = columnNames,
+        reason = reason,
+    ),
+)
