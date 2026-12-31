@@ -77,7 +77,7 @@ class SecondaryIndexLayout(
      * [entryOf] for every row in [rows], in the same order, after checking - if [isUnique] - that no two of them share
      * a key. This is `DataBase.createIndex`'s backfill rule, which differs from [SecondaryIndex.checkUnique]'s: a row
      * with NULL in **any** key column is left out of the check (NULL != NULL), while INSERT/UPDATE treat NULLs as equal.
-     * Kept as it is for #135 (no behavior change); see "오너가 정할 것" in the design doc.
+     * Kept as it is for #135 (no behavior change); #141 makes the backfill treat NULLs as equal too.
      *
      * @throws TableException ([util.ErrorCode.UNIQUE_VIOLATION]) from [uniqueViolation], with a reason saying the
      *   existing rows already clash, before anything is written.

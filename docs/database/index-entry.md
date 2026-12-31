@@ -37,14 +37,14 @@
 | 차이 | 내용 | 관찰되나 |
 |---|---|---|
 | UPDATE 값의 출처 | `updateRow`는 보조 인덱스 값을 매개변수 `key`로 만든다. 나머지는 행의 PK로. `validateUpdate`가 두 PK의 **키** 바이트가 같음을 강제한다 | collation 있는 STRING PK처럼 키는 같고 값 인코딩은 다를 수 있는 경우에만 저장 바이트가 달라진다. `extractData`는 어느 쪽이든 같은 PK 키 바이트로 돌아가므로 조회 결과는 같다 |
-| **NULL 규칙** | INSERT·UPDATE: 인코딩된 NULL 바이트를 그대로 찾으므로 **NULL = NULL** (두 번째 NULL은 `23505`). 백필: 키 컬럼 중 하나라도 NULL인 행은 검사에서 빼므로 **NULL ≠ NULL** | 관찰된다. 두 NULL 행 위에 unique 인덱스를 만들면 성공하고, 그 뒤 세 번째 NULL INSERT는 `23505`. 9절 1번 |
+| **NULL 규칙** | INSERT·UPDATE: 인코딩된 NULL 바이트를 그대로 찾으므로 **NULL = NULL** (두 번째 NULL은 `23505`). 백필: 키 컬럼 중 하나라도 NULL인 행은 검사에서 빼므로 **NULL ≠ NULL** | 관찰된다. 두 NULL 행 위에 unique 인덱스를 만들면 성공하고, 그 뒤 세 번째 NULL INSERT는 `23505`. #141에서 통일(9절 1번) |
 | 배치 안 중복 | `checkUniqueness`는 `claimedKeys`(바이트 집합)로, 백필은 정렬 후 이웃 비교로 찾는다 | 결과는 같다("같은 키 둘"이면 실패). 방식만 다르다 |
 | 오류 `reason` | 백필만 `"Existing rows already violate uniqueness on this column set."` | 메시지만 다르다 |
 | 키가 그대로인 UPDATE | 검사에서는 건너뛰지만, 쓰기에서는 `btree.update(oldKey, oldKey, value)`로 **다시 쓴다** | `TableTest`가 이 호출을 고정한다. #124가 건너뛰기로 바꿀 예정 |
 
 ### 2. 목표 구조
 
-새 타입 두 개와 함수 하나. 이름은 가칭이다(9절 6번).
+새 타입 두 개와 함수 하나. 이름은 이대로 쓰기로 했다(9절 6번).
 
 | 타입 (파일) | 책임 | B+tree를 아나 |
 |---|---|---|
@@ -57,7 +57,7 @@
 #### 2.1 공개 시그니처
 
 ```kotlin
-class IndexEntry(val key: ByteArray, val value: ByteArray)
+data class IndexEntry(val key: ByteArray, val value: ByteArray)   // equals/hashCode/toString은 바이트 내용 기준(9절 7번)
 
 class SecondaryIndexLayout(
     val indexName: String,
@@ -92,7 +92,7 @@ class SecondaryIndex(val layout: SecondaryIndexLayout, private val btree: BTree)
 - **`primaryKeyBytesOf`는 값이 아니라 바이트를 돌려준다.** 호출자(`extractData`)가 원하는 것은 primary B+tree 검색 키다. #125의 non-unique 키는 그 바이트를 키 뒤에 그대로 품게 되므로 꺼내기만 하면 된다. 값으로 돌려주면 키를 다시 값으로 풀어야 하는데, collation 있는 STRING은 풀 수 없다(`IndexColumn.collation` KDoc).
 - **layout과 B+tree를 나눈 이유는 백필 하나다.** `createIndex`는 #126 원칙(검사 → 쓰기)대로 카탈로그 행·B+tree를 만들기 **전에** 항목을 만들고 검사한다. 그때는 `IndexHandle`도 `IndexRow`도 없으므로, layout은 이름·컬럼·직렬화기만으로 만들 수 있어야 한다.
 - **INSERT와 UPDATE의 UNIQUE 검사는 하나(`checkUnique`)로 합친다.** INSERT는 `before = null`인 변경 하나다. "키가 그대로면 건너뛰기"는 `before`가 있을 때만 적용되고, `claimedKeys`는 변경이 하나면 항상 통과하므로 INSERT 동작이 그대로다.
-- **백필 검사는 합치지 않는다.** NULL 규칙이 다르기 때문이다(1.2). #135는 동작을 바꾸지 않으므로 `entriesForBackfill`이 자기 규칙을 가진다. 합칠지는 9절 1번.
+- **백필 검사는 합치지 않는다.** NULL 규칙이 다르기 때문이다(1.2). #135는 동작을 바꾸지 않으므로 `entriesForBackfill`이 자기 규칙을 가진다. 통일은 #141에서 한다(9절 1번).
 - **범위 조회 경계(`serializeBound`)와 `selectByIndex`의 조회 키 직렬화는 옮기지 않는다.** 둘 다 "인덱스 컬럼 값의 앞부분 → 키 바이트"이고, #125 뒤에도 그대로다(3절). 항목 모양이 아니라 조회 경계의 일이다.
 - **PK 인덱스는 이 구조에 넣지 않는다.** PK 쪽은 오류 만들기만 `uniqueViolation`을 같이 쓴다. PK 행 저장까지 묶는 일은 #114의 Table/DataBase 책임 분리에서 다룬다.
 
@@ -135,7 +135,7 @@ DataBase.createIndex(..., isPrimary = false, ...)
 ```
 
 - 검사 순서는 지금과 같다: `checkUniqueness`는 "인덱스 바깥 루프, 변경 안쪽 루프"였고 `secondaries.forEach { checkUnique(changes) }`도 같다. 그래서 여러 인덱스가 동시에 위반되면 지금처럼 `secondaryIndexes` 순서로 첫 인덱스가 보고된다.
-- `Table`이 `SecondaryIndex`를 어디서 만들지는 9절 4번.
+- `Table`은 `SecondaryIndex`를 `TableSnapshot`에 `by lazy`로 만든다(9절 4번).
 
 ### 3. #125가 이 구조에서 바꿀 곳
 
@@ -229,15 +229,15 @@ DataBase.createIndex(..., isPrimary = false, ...)
 7. `DataBase.createIndex` 연결.
 8. 정리: 옛 KDoc(`Table` 클래스·`insertRow`·`updateRow`의 "valueSerializer" 설명) 옮기기, `./gradlew check`.
 
-### 9. 오너가 정할 것
+### 9. 정한 것 (2026-12-31)
 
-| # | 질문 | 선택지 | 내 추천 |
+| # | 질문 | 결정 | 이유 |
 |---|---|---|---|
-| 1 | **NULL 규칙이 두 개다.** INSERT·UPDATE는 NULL = NULL, 백필은 NULL ≠ NULL. 두 NULL 행 위에 unique 인덱스를 만들 수 있지만, 그 뒤 NULL INSERT는 실패한다. #125 설계 메모의 "unique NULL은 지금처럼 NULL끼리 같다"는 INSERT·UPDATE 쪽만 맞다 | (a) #135는 그대로 두고 별도 이슈로 통일 (b) #135에서 백필을 NULL = NULL로 바꿈(동작 변경, `DataBaseTest` all-NULL 테스트가 바뀐다) (c) INSERT·UPDATE를 NULL ≠ NULL로 바꿈(SQL 표준 쪽) | (a). #135는 동작을 바꾸지 않는 이슈다. 통일 방향은 #125 설계("NULL끼리 같다")를 따르면 (b) |
-| 2 | `replace(before, after)`의 새 값을 무엇으로 만드나 | (a) `after`의 PK (`entryOf(after)`) (b) 매개변수 `key`를 따로 넘김 | (a). 관찰되는 차이가 없고(1.2), 시그니처가 단순하다. #124의 "key로 행 찾기"와도 충돌하지 않는다(행 찾기는 `Table`에 남는다) |
-| 3 | 키가 그대로인 UPDATE에서 `btree.update`를 계속 부르나 | (a) 그대로(지금, `TableTest` W3) (b) 건너뜀(#124 1번) | #135는 (a). #124에서 `SecondaryIndex.replace` 한 곳만 바꾸면 된다 |
-| 4 | `Table`이 `SecondaryIndex`를 어디서 만드나 | (a) `TableSnapshot`에 `val secondaries by lazy { … }` (b) 연산마다 `secondaryIndexes.map { SecondaryIndex.of(it, primary) }` (c) `DataBase.snapshotOf`가 만들어 넣음 | (a). 스냅샷은 통째로 바뀌므로 인덱스 목록과 항상 맞고, 연산마다 다시 만들지 않는다. (c)는 `TableSnapshot` 생성자와 테스트 도우미가 바뀐다 |
-| 5 | #125의 non-unique 키를 어떻게 만드나 | (a) layout 안에서 보조 키 바이트 + PK 키 바이트 이어 붙이기 (b) 카탈로그 키 스키마를 (보조 + PK) 컬럼으로 | (a). 바뀌는 곳이 layout(+직렬화기 도우미 하나)에 머문다. (b)는 `loadIndex`/`createIndex`/카탈로그까지 바뀐다 |
-| 6 | 이름 | `SecondaryIndexLayout`/`SecondaryIndex`/`IndexEntry`/`RowChange` 대신 `IndexEntryBuilder`/`IndexWriter`(이슈 본문 예) 등 | 가칭 그대로. "모양"과 "모양 + 트리"가 이름에서 갈리면 된다 |
-| 7 | `IndexEntry`를 `data class`로 할까 | `ByteArray`는 참조 비교라 `data class`의 `equals`가 쓸모없다 | 일반 `class`(스텁 그대로). 비교가 필요하면 `contentEquals` |
-| 8 | 파일 위치 | `database` 패키지(스텁) / 새 `database.index` 패키지 / `schema`의 `IndexHandle` 옆 | `database`. `Table`과 `DataBase`만 쓰고, `TableException`을 던진다 |
+| 1 | **NULL 규칙이 두 개다.** INSERT·UPDATE는 NULL = NULL, 백필은 NULL ≠ NULL. 두 NULL 행 위에 unique 인덱스를 만들 수 있지만, 그 뒤 NULL INSERT는 실패한다 | #135는 그대로 두고 **#141에서 통일**. 방향은 #125 설계대로 백필도 NULL = NULL | #135는 동작을 바꾸지 않는 이슈다 |
+| 2 | `replace(before, after)`의 새 값을 무엇으로 만드나 | `after`의 PK (`entryOf(after)`) | 관찰되는 차이가 없고(1.2), 시그니처가 단순하다. 행 찾기는 `Table`에 남으므로 #124와 충돌하지 않는다 |
+| 3 | 키가 그대로인 UPDATE에서 `btree.update`를 계속 부르나 | #135에서는 그대로(`TableTest` W3) | #124에서 `SecondaryIndex.replace` 한 곳만 바꾸면 된다 |
+| 4 | `Table`이 `SecondaryIndex`를 어디서 만드나 | `TableSnapshot`에 `val secondaries by lazy { … }` | 스냅샷은 통째로 바뀌므로 인덱스 목록과 항상 맞고, 연산마다 다시 만들지 않는다 |
+| 5 | #125의 non-unique 키를 어떻게 만드나 | layout 안에서 보조 키 바이트 + PK 키 바이트 이어 붙이기 | 바뀌는 곳이 layout(+직렬화기 도우미 하나)에 머문다. 카탈로그 키 스키마를 바꾸면 `loadIndex`/`createIndex`/카탈로그까지 바뀐다 |
+| 6 | 이름 | `SecondaryIndexLayout`/`SecondaryIndex`/`IndexEntry`/`RowChange` 그대로 | "모양"과 "모양 + 트리"가 이름에서 갈린다 |
+| 7 | `IndexEntry`를 `data class`로 할까 | `data class` + 바이트 내용으로 비교하는 `equals`/`hashCode` + 16진수 `toString` | 테스트에서 항목을 통째로 비교하고, 실패 메시지에 바이트가 보인다. `equals`는 key와 value를 둘 다 보므로 UNIQUE 검사(key만)에는 쓰지 않는다. 만든 뒤 배열을 바꾸지 않는다 |
+| 8 | 파일 위치 | `database` 패키지 | `Table`과 `DataBase`만 쓰고, `TableException`을 던진다 |
