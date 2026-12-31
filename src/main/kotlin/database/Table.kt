@@ -18,7 +18,6 @@ import util.EntityType
 import util.ErrorCode
 import util.SQLErrorDetail
 import util.requireOrThrow
-import java.nio.ByteBuffer
 import java.util.Arrays
 import java.util.concurrent.locks.Lock
 import kotlin.concurrent.withLock
@@ -33,7 +32,8 @@ private val logger = KotlinLogging.logger {}
  *
  * Index-organized: the primary index's leaves store the full row
  * ([IndexHandle.valueSerializer]-encoded); every secondary index instead stores the primary key, so
- * a secondary hit needs one extra lookup through the primary index (see [extractData]).
+ * a secondary hit needs one extra lookup through the primary index (see [rowVia]). What a secondary entry's bytes
+ * look like is [SecondaryIndexLayout]'s job alone; reads and writes go through [SecondaryIndex].
  *
  * A Table stays usable for as long as its table exists, whatever else changes it meanwhile (#90): every operation
  * starts by asking [versionLookup] for the table's current schema version. Gone means the table was dropped
@@ -65,6 +65,9 @@ class Table(
     private val secondaryIndexes: Map<String, IndexHandle>
         get() = snapshot.secondaryIndexes
 
+    private val secondaries: Map<String, SecondaryIndex>
+        get() = snapshot.secondaries
+
     /** The table's column layout, shared by every row this instance produces. */
     val rowSchema: RowSchema
         get() = snapshot.rowSchema
@@ -76,10 +79,7 @@ class Table(
      *
      * Uniqueness is checked for the primary key and for every secondary index declared unique
      * *before* anything is written, so a violation never leaves a partial insert behind. Each
-     * secondary index stores its value using [IndexHandle.valueSerializer] (not
-     * [IndexHandle.keySerializer]) — that's the same encoding [extractData] expects when it later
-     * resolves a secondary hit back to a row, and the encoding [updateRow] must keep using for the
-     * same purpose (see the note there for why this mattered).
+     * secondary index's entry is built by [SecondaryIndexLayout.entryOf].
      */
     fun insertRow(row: Row) {
         readLock.withLock {
@@ -98,42 +98,18 @@ class Table(
             val primaryTree = primaryIndex.btree
             val primaryKey = primaryIndex.extractKey(row)
             val primarySerialized = primaryIndex.keySerializer.serialize(primaryKey)
-            if (primaryTree.search(primarySerialized) != null) {
-                throw TableException(
-                    ErrorCode.UNIQUE_VIOLATION,
-                    SQLErrorDetail(
-                        entityType = EntityType.PRIMARY_INDEX,
-                        entityName = primaryIndex.metadata.indexName,
-                        tableName = primaryIndex.metadata.tableName,
-                        columnNames = primaryIndex.columnNames,
-                    ),
+            requireOrThrow(primaryTree.search(primarySerialized) == null) {
+                uniqueViolation(
+                    EntityType.PRIMARY_INDEX,
+                    primaryIndex.metadata.indexName,
+                    primaryIndex.metadata.tableName,
+                    primaryIndex.columnNames,
                 )
             }
-
-            for ((_, handle) in secondaryIndexes) {
-                val indexKey = handle.extractKey(row)
-                val indexSerialized = handle.keySerializer.serialize(indexKey)
-                if (handle.metadata.isUnique && handle.btree.search(indexSerialized) != null) {
-                    throw TableException(
-                        ErrorCode.UNIQUE_VIOLATION,
-                        SQLErrorDetail(
-                            entityType = EntityType.INDEX,
-                            entityName = handle.metadata.indexName,
-                            tableName = handle.metadata.tableName,
-                            columnNames = handle.columnNames,
-                        ),
-                    )
-                }
-            }
+            secondaries.values.forEach { it.checkUnique(listOf(RowChange(null, row))) }
             val rowSerialized = primaryIndex.valueSerializer.serialize(row.toList())
             primaryTree.insert(primarySerialized, rowSerialized)
-
-            for ((_, handle) in secondaryIndexes) {
-                val indexKey = handle.extractKey(row)
-                val indexSerialized = handle.keySerializer.serialize(indexKey)
-                val indexValueSerialized = handle.valueSerializer.serialize(primaryKey)
-                handle.btree.insert(indexSerialized, indexValueSerialized)
-            }
+            secondaries.values.forEach { it.insert(row) }
         }
     }
 
@@ -144,7 +120,7 @@ class Table(
             val primaryTree = primaryIndex.btree
             val keySerialized = primaryIndex.keySerializer.serialize(key)
             val searchResult = primaryTree.search(keySerialized)
-            return searchResult?.let { extractData(primaryIndex, it) }
+            return searchResult?.let { rowOf(it) }
         }
     }
 
@@ -196,7 +172,7 @@ class Table(
      * to apply before `LIMIT`/`OFFSET`, and this function never returns a lazy stream a caller could
      * keep pulling from outside the lock (see this doc's first paragraph), so there's nowhere else
      * for that ordering to happen. Applied in sequence: bound check -> [filter] -> [offset] ->
-     * [limit]. With a [filter], every scanned row is reconstructed ([extractData]) so the filter can
+     * [limit]. With a [filter], every scanned row is reconstructed ([rowVia]) so the filter can
      * see it, and [offset] counts only the rows that pass it. Without a [filter], [offset] skips
      * raw cursor entries *before* reconstruction, so a skipped row costs one cursor step and
      * nothing more (for a secondary index, no primary-index lookup). Either way a large [offset]
@@ -287,7 +263,7 @@ class Table(
                             }
                     }
                     .let { sequence -> if (filter == null) sequence.drop(offset ?: 0) else sequence }
-                    .map { (_, currentValue) -> extractData(index, currentValue) }
+                    .map { (currentKey, currentValue) -> rowVia(index, currentKey, currentValue) }
                     .let { sequence -> if (filter != null) sequence.filter(filter).drop(offset ?: 0) else sequence }
                     .let { sequence -> if (limit != null) sequence.take(limit) else sequence }
                     .forEach { row -> result.add(row) }
@@ -311,7 +287,7 @@ class Table(
      * Point lookup through a secondary index: resolves [key] to the primary key it stores, then
      * re-reads the row from the primary index. Returns null if [key] isn't in [indexName] at all (a
      * normal miss); if the secondary hit points at a primary key that no longer exists, that's
-     * [extractData] throwing [TableException] ([ErrorCode.CORRUPTED_INDEX]) instead, since that's an
+     * [rowVia] throwing [TableException] ([ErrorCode.CORRUPTED_INDEX]) instead, since that's an
      * index-consistency failure rather than a plain miss.
      */
     fun selectByIndex(indexName: String, key: List<Any?>): Row? {
@@ -320,7 +296,7 @@ class Table(
             val index = resolveIndex(indexName)
             val keySerialized = index.keySerializer.serialize(key)
             val searchedPrimaryKey = index.btree.search(keySerialized) ?: return null
-            return extractData(index, searchedPrimaryKey)
+            return rowVia(index, keySerialized, searchedPrimaryKey)
         }
     }
 
@@ -355,14 +331,10 @@ class Table(
      * Every check (NOT NULL, unchanged primary key, unique secondary keys) runs before the first
      * write, so a rejected update leaves everything unchanged.
      *
-     * For every secondary index, the value written back is [IndexHandle.valueSerializer]- encoded —
-     * the *same* encoding [insertRow] uses and [extractData] expects when resolving a secondary hit
-     * back to a row. This function used to reuse the primary key's *key*-serialized bytes here
-     * instead (`primaryIndex.keySerializer`, since that value was already sitting in a local
-     * variable) — those are a completely different byte layout, and rows written that way looked
-     * fine right up until a later [selectByIndex] tried to decode them with
-     * [IndexHandle.valueSerializer] and either threw or returned garbage. A test that asserted on
-     * the exact bytes written to a mocked secondary btree is what caught it.
+     * Every secondary index's entry is rebuilt from [newRow] by [SecondaryIndex.replace], with the same
+     * [SecondaryIndexLayout.entryOf] [insertRow] uses. (This function once wrote the primary key's *key*-serialized
+     * bytes as the value instead of [IndexHandle.valueSerializer]'s - a different byte layout that a later
+     * [selectByIndex] could not decode. Keeping one builder is what rules that out now.)
      *
      * @throws exception.DatabaseException ([ErrorCode.NOT_NULL_VIOLATION]) if [newRow] has a null in a NOT NULL column.
      * @throws TableException ([ErrorCode.PRIMARY_KEY_UPDATE_NOT_SUPPORTED]) if [newRow]'s primary key differs from [key].
@@ -376,7 +348,7 @@ class Table(
             validateUpdate(key, newRow)
             val primaryTree = primaryIndex.btree
             val newPkKeySerialized = primaryIndex.keySerializer.serialize(primaryIndex.extractKey(newRow))
-            val oldRow = primaryTree.search(newPkKeySerialized)?.let { extractData(primaryIndex, it) }
+            val oldRow = primaryTree.search(newPkKeySerialized)?.let { rowOf(it) }
                 ?: throw TableException(
                     ErrorCode.ROW_NOT_FOUND,
                     SQLErrorDetail(
@@ -384,7 +356,7 @@ class Table(
                         tableName = primaryIndex.metadata.tableName,
                     ),
                 )
-            checkUniqueness(listOf(oldRow to newRow))
+            secondaries.values.forEach { secondary -> secondary.checkUnique(listOf(RowChange(oldRow, newRow))) }
 
             primaryTree.update(
                 newPkKeySerialized,
@@ -392,19 +364,7 @@ class Table(
                 primaryIndex.valueSerializer.serialize(newRow.toList()),
             )
 
-            for ((_, handle) in secondaryIndexes) {
-                val oldKey = handle.extractKey(oldRow)
-                val oldKeySerialized = handle.keySerializer.serialize(oldKey)
-                val newKey = handle.extractKey(newRow)
-                val newKeySerialized = handle.keySerializer.serialize(newKey)
-                val indexValueSerialized = handle.valueSerializer.serialize(key)
-                if (oldKeySerialized.contentEquals(newKeySerialized)) {
-                    handle.btree.update(oldKeySerialized, oldKeySerialized, indexValueSerialized)
-                } else {
-                    handle.btree.delete(oldKeySerialized)
-                    handle.btree.insert(newKeySerialized, indexValueSerialized)
-                }
-            }
+            secondaries.values.forEach { secondary -> secondary.replace(oldRow, newRow) }
         }
     }
 
@@ -459,7 +419,9 @@ class Table(
             val targetRows = selectByRange(indexName, lowerBound, upperBound, emptyList(), filter, null, null)
             val updates = targetRows.map { oldRow -> Triple(primaryIndex.extractKey(oldRow), oldRow, assign(oldRow)) }
             updates.forEach { (key, _, newRow) -> validateUpdate(key, newRow) }
-            checkUniqueness(updates.map { (_, oldRow, newRow) -> oldRow to newRow })
+            secondaries.values.forEach { secondary ->
+                secondary.checkUnique(updates.map { (_, before, after) -> RowChange(before, after) })
+            }
 
             var affectedRowCount = 0
             updates.forEach { (key, _, newRow) ->
@@ -492,20 +454,15 @@ class Table(
             checkSnapshot()
             val primaryTree = primaryIndex.btree
             val keySerialized = primaryIndex.keySerializer.serialize(key)
-            val oldRow =
-                primaryTree.search(keySerialized)?.let { extractData(primaryIndex, it) }
-                    ?: throw TableException(
-                        ErrorCode.ROW_NOT_FOUND,
-                        SQLErrorDetail(
-                            entityType = EntityType.ROW,
-                            tableName = primaryIndex.metadata.tableName,
-                        ),
-                    )
-            for ((_, handle) in secondaryIndexes) {
-                val indexKey = handle.extractKey(oldRow)
-                val indexKeySerialized = handle.keySerializer.serialize(indexKey)
-                handle.btree.delete(indexKeySerialized)
-            }
+            val oldRow = primaryTree.search(keySerialized)?.let { rowOf(it) }
+                ?: throw TableException(
+                    ErrorCode.ROW_NOT_FOUND,
+                    SQLErrorDetail(
+                        entityType = EntityType.ROW,
+                        tableName = primaryIndex.metadata.tableName,
+                    ),
+                )
+            secondaries.values.forEach { secondary -> secondary.delete(oldRow) }
             primaryTree.delete(keySerialized)
         }
     }
@@ -767,36 +724,33 @@ class Table(
             }
         }
 
+    /** Turns a primary-index value (the full row, [IndexHandle.valueSerializer]-encoded) into a [Row]. */
+    private fun rowOf(primaryValue: ByteArray): Row =
+        Row(rowSchema, primaryIndex.valueSerializer.deserialize(primaryValue).first)
+
     /**
-     * Turns a raw value read from [index]'s btree into a [Row].
-     *
-     * For the primary index, [value] already *is* the row, [IndexHandle.valueSerializer]- encoded.
-     * For a secondary index, [value] is instead the primary key, encoded the same way (matching
-     * what [insertRow] and [updateRow] write there) — so it has to be resolved through
-     * [primaryIndex] to get the actual row. If that lookup comes back empty, the secondary index is
-     * pointing at a primary key that no longer exists — a storage-engine-level inconsistency rather
-     * than anything a caller's query could have caused, hence [TableException] ([ErrorCode.CORRUPTED_INDEX])
-     * rather than [TableException] ([ErrorCode.ROW_NOT_FOUND]).
+     * Turns one `(key, value)` read from [index]'s btree into a [Row]. For the primary index the value already is the
+     * row ([rowOf]). For a secondary index, [SecondaryIndexLayout.primaryKeyBytesOf] gives the primary key bytes the
+     * entry points at, and the row is read from [primaryIndex]. If that lookup comes back empty, the secondary index
+     * points at a primary key that no longer exists - a storage-level inconsistency rather than anything a caller's
+     * query could have caused, hence [ErrorCode.CORRUPTED_INDEX] rather than [ErrorCode.ROW_NOT_FOUND].
      */
-    private fun extractData(index: IndexHandle, value: ByteArray): Row {
-        val rowValue =
-            if (!index.metadata.isPrimary) {
-                val primaryKey = index.valueSerializer.deserialize(value).first
-                val primaryKeySerialized = primaryIndex.keySerializer.serialize(primaryKey)
-                primaryIndex.btree.search(primaryKeySerialized)
-                    ?: throw TableException(
-                        ErrorCode.CORRUPTED_INDEX,
-                        SQLErrorDetail(
-                            entityType = EntityType.INDEX,
-                            entityName = index.metadata.indexName,
-                            tableName = primaryIndex.metadata.tableName,
-                            reason = "secondary index가 가리키는 primary key가 primary tree에 존재하지 않음",
-                        ),
-                    )
-            } else {
-                value
-            }
-        return Row(rowSchema, primaryIndex.valueSerializer.deserialize(rowValue).first)
+    private fun rowVia(index: IndexHandle, key: ByteArray, value: ByteArray): Row = if (index.metadata.isPrimary) {
+        rowOf(value)
+    } else {
+        rowOf(
+            primaryIndex.btree.search(
+                secondaries.getValue(index.metadata.indexName).layout.primaryKeyBytesOf(IndexEntry(key, value)),
+            ) ?: throw TableException(
+                ErrorCode.CORRUPTED_INDEX,
+                SQLErrorDetail(
+                    entityType = EntityType.INDEX,
+                    entityName = index.metadata.indexName,
+                    tableName = primaryIndex.metadata.tableName,
+                    reason = "secondary index가 가리키는 primary key가 primary tree에 존재하지 않음",
+                ),
+            ),
+        )
     }
 
     /**
@@ -820,8 +774,7 @@ class Table(
             )
         }
         val oldPkKeySerialized = primaryIndex.keySerializer.serialize(key)
-        val newPkKeySerialized =
-            primaryIndex.keySerializer.serialize(primaryIndex.extractKey(newRow))
+        val newPkKeySerialized = primaryIndex.keySerializer.serialize(primaryIndex.extractKey(newRow))
         requireOrThrow(Arrays.compareUnsigned(oldPkKeySerialized, newPkKeySerialized) == 0) {
             TableException(
                 ErrorCode.PRIMARY_KEY_UPDATE_NOT_SUPPORTED,
@@ -832,46 +785,6 @@ class Table(
                     columnNames = primaryIndex.columnNames,
                 ),
             )
-        }
-    }
-
-    /**
-     * Rejects [changes] - `(oldRow, newRow)` pairs about to be written - if any of them would give a
-     * unique secondary index a key it already holds, or if two of them would claim the same new key
-     * as each other. Reads the indexes but writes nothing, so a rejection leaves everything
-     * unchanged; [updateRow] passes a single pair, [updateWhere] the whole batch up front.
-     *
-     * Only a key that actually *changes* is checked (an unchanged key trivially still belongs to its
-     * own row). The check is against the indexes as they are now, so a batch that hands one row the
-     * key another row in the same batch is about to give up (swapping or shifting keys) is rejected
-     * too, even though writing the rows in the right order could have worked.
-     *
-     * @throws TableException ([ErrorCode.UNIQUE_VIOLATION]) naming the first violated index.
-     */
-    private fun checkUniqueness(changes: List<Pair<Row, Row>>) {
-        for ((_, handle) in secondaryIndexes) {
-            if (!handle.metadata.isUnique) continue
-            val claimedKeys = HashSet<ByteBuffer>()
-            for ((oldRow, newRow) in changes) {
-                val oldKeySerialized = handle.keySerializer.serialize(handle.extractKey(oldRow))
-                val newKeySerialized = handle.keySerializer.serialize(handle.extractKey(newRow))
-                if (oldKeySerialized.contentEquals(newKeySerialized)) continue
-                requireOrThrow(
-                    claimedKeys.add(ByteBuffer.wrap(newKeySerialized)) && handle.btree.search(
-                        newKeySerialized,
-                    ) == null,
-                ) {
-                    TableException(
-                        ErrorCode.UNIQUE_VIOLATION,
-                        SQLErrorDetail(
-                            entityType = EntityType.INDEX,
-                            entityName = handle.metadata.indexName,
-                            tableName = handle.metadata.tableName,
-                            columnNames = handle.columnNames,
-                        ),
-                    )
-                }
-            }
         }
     }
 

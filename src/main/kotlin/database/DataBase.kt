@@ -4,7 +4,6 @@ import catalog.CatalogManager
 import config.SimpleConfig
 import exception.CatalogException
 import exception.DatabaseException
-import exception.TableException
 import index.btree.BTree
 import index.serializer.BinaryRowSerializer
 import index.serializer.MultiColumnKeySerializer
@@ -29,7 +28,6 @@ import util.MetaPageOffset
 import util.PRIMARY_KEY_IDX_NAME_PREFIX
 import util.SQLErrorDetail
 import util.requireOrThrow
-import java.util.Arrays
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.String
 import kotlin.concurrent.read
@@ -169,64 +167,23 @@ class DataBase(private val config: SimpleConfig) {
             val valueSchema = resolveIndexValueSchema(primaryIdxName, tableName, isPrimary)
             val valueSerializer = BinaryRowSerializer(valueSchema)
 
-            // A secondary index created on an already-populated table must start backfilled with
-            // every existing row - a brand-new empty BTree would otherwise silently miss every row
-            // inserted before this index existed. Computed (and, if isUnique, validated) *before* the
-            // catalog row/BTree are created at all, so a uniqueness violation leaves nothing to clean
-            // up (no WAL to roll back a partially-built index with).
-            val backfillEntries: List<Pair<ByteArray, ByteArray>>? =
+            // A secondary index created on an already-populated table must start backfilled with every existing row.
+            // Built (and, if unique, checked) before the catalog row/BTree exist, so a violation leaves nothing to
+            // clean up (#126; no WAL to roll back a half-built index with).
+            val backfillEntries =
                 if (isPrimary) {
                     null
                 } else {
-                    val resolvedPrimaryIdxName =
-                        primaryIdxName ?: PRIMARY_KEY_IDX_NAME_PREFIX.format(tableName)
-                    val primaryHandle = loadIndex(resolvedPrimaryIdxName)
-                    val primaryRowSchema = resolveIndexValueSchema(null, tableName, true)
-                    val primaryValueSerializer = BinaryRowSerializer(primaryRowSchema)
-                    val entries =
-                        primaryHandle.btree.traverse().map { (_, rowBytes) ->
-                            val row =
-                                Row(
-                                    primaryRowSchema,
-                                    primaryValueSerializer.deserialize(rowBytes).first,
-                                )
-                            val keyValues = keySchema.indexColumns.map { row[it.name] }
-                            val indexKey = keySerializer.serialize(keyValues)
-                            // A secondary index's *value* is the primary key, but
-                            // valueSerializer-encoded
-                            // - a different byte layout than primaryHandle's own keySerializer bytes
-                            // (see
-                            // Table.updateRow's doc for why mixing these up is a real, easy-to-miss
-                            // bug).
-                            val indexValue = valueSerializer.serialize(primaryHandle.extractKey(row))
-                            Triple(indexKey, indexValue, keyValues.any { it == null })
-                        }
-                    if (isUnique) {
-                        // NULL is never considered equal to another NULL for uniqueness (standard SQL
-                        // semantics: NULL != NULL) - only compare entries where every key column is
-                        // non-null, so rows that are merely both-NULL don't falsely collide.
-                        val sortedKeys =
-                            entries
-                                .filter { (_, _, hasNullKey) -> !hasNullKey }
-                                .map { it.first }
-                                .sortedWith(Arrays::compareUnsigned)
-                        for (i in 1 until sortedKeys.size) {
-                            requireOrThrow(!(sortedKeys[i - 1] contentEquals sortedKeys[i])) {
-                                TableException(
-                                    ErrorCode.UNIQUE_VIOLATION,
-                                    SQLErrorDetail(
-                                        entityType = EntityType.INDEX,
-                                        entityName = indexName,
-                                        tableName = tableName,
-                                        columnNames = keySchema.indexColumns.map { it.name },
-                                        reason =
-                                        "Existing rows already violate uniqueness on this column set.",
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                    entries.map { (indexKey, indexValue, _) -> indexKey to indexValue }
+                    val primaryHandle = loadIndex(primaryIdxName ?: PRIMARY_KEY_IDX_NAME_PREFIX.format(tableName))
+                    val layout = SecondaryIndexLayout(
+                        indexName,
+                        isUnique,
+                        keySchema.indexColumns.map { it.name },
+                        keySerializer,
+                        valueSerializer,
+                        primaryHandle,
+                    )
+                    layout.entriesForBackfill(readAllRows(tableName, primaryHandle))
                 }
 
             val indexId = metaPageManager.getNextId(MetaPageOffset.NEXT_INDEX_ID)
@@ -240,21 +197,20 @@ class DataBase(private val config: SimpleConfig) {
                     isUnique,
                     keySchema.indexColumns,
                 )
-            val index =
-                BTree(
-                    indexName,
-                    tableName,
-                    storageManager,
-                    config.indexConfig,
-                    INVALID_PAGE_ID,
-                    onRootChanged = { newRoot ->
-                        catalogManager.updateIndexRootPageId(indexName, newRoot)
-                    },
-                )
+            val index = BTree(
+                indexName,
+                tableName,
+                storageManager,
+                config.indexConfig,
+                INVALID_PAGE_ID,
+                onRootChanged = { newRoot ->
+                    catalogManager.updateIndexRootPageId(indexName, newRoot)
+                },
+            )
             schemaRegistry.registerBTree(indexId, index)
             // createTable's own primary index isn't a schema change: that Table starts at version 0 right after this.
             if (!isPrimary) schemaRegistry.bumpVersion(tableData.tableId)
-            backfillEntries?.forEach { (indexKey, indexValue) -> index.insert(indexKey, indexValue) }
+            backfillEntries?.forEach { index.insert(it.key, it.value) }
             return IndexHandle(
                 indexData,
                 index,
@@ -625,6 +581,15 @@ class DataBase(private val config: SimpleConfig) {
             )
         }
         return catalogManager.registerNewColumn(tableId, ordinal, name, type, nullable)
+    }
+
+    /** Every row of [tableName], read through its primary index [primaryHandle] in key order. */
+    private fun readAllRows(tableName: String, primaryHandle: IndexHandle): List<Row> {
+        val rowSchema = resolveIndexValueSchema(null, tableName, true)
+        val rowSerializer = BinaryRowSerializer(rowSchema)
+        return primaryHandle.btree.traverse().map { (_, rowBytes) ->
+            Row(rowSchema, rowSerializer.deserialize(rowBytes).first)
+        }
     }
 
     /**

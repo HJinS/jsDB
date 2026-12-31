@@ -178,7 +178,7 @@ leaf 하나에 대해 `PageLock` 객체가 두 개 쌓이는 셈.
 - **`BTree`**: 제네릭 없음, `KeySerializer`/`ValueSerializer` 분리 진행. `insert`/`delete`/`update`/`search`/`traverse`/`search(key, direction, boundGiven)` 전부 `ByteArray`만 주고받는다. Node 계열과 동일한 원칙("이 계층은 타입도 컬럼도 모르고 바이트만 다룬다")으로 통일됨 — 원래는 BTree가 자신이 소유한 `keySerializer`로 도메인 타입 ↔ byte를 변환하는 "번역 경계" 역할이었으나, boundary 생성 시 `serialize`/`serializeUpper` 중 뭘 쓸지 결정하는 책임이 이미 Table로 넘어간 상태에서 BTree가 serializer를 들고 있는 게 책임 분배상 맞지 않다고 재평가됨.
 - **`IndexHandle`**(`schema` 패키지): `metadata` + `btree` + 그 인덱스 전용 `keySerializer`/`valueSerializer`를 한 단위로 들고 있음. `CatalogManager`가 이미 자기 소유 BTree마다 전용 serializer를 옆에 끼고 있던 패턴과 동일.
 - **`Table`**: 도메인 타입(`List<Any?>`, `Row`)만 주고받고, `IndexHandle`의 `keySerializer`/`valueSerializer`로 BTree 호출 전후 직렬화/역직렬화를 전담.
-  - `Bound`/`ColumnOrder`(둘 다 `schema` 패키지)로 호출자와 open/closed·정렬 의도를 주고받고, `serializeBound`/`resolveEqualPrefixLen`/`resolveScanDirection`/`resolveIndex`/`extractData`로 그걸 BTree가 다룰 수 있는 형태로 변환한다.
+  - `Bound`/`ColumnOrder`(둘 다 `schema` 패키지)로 호출자와 open/closed·정렬 의도를 주고받고, `serializeBound`/`resolveEqualPrefixLen`/`resolveScanDirection`/`resolveIndex`/`rowVia`(#135 전에는 `extractData`)로 그걸 BTree가 다룰 수 있는 형태로 변환한다.
   - `Cursor`는 `.use{}` 블록 안에서만 소비하고 밖으로 절대 노출하지 않는다.
   - 공개 리턴은 eager한 `List<Row>`로 끊어서(lazy `Sequence`를 그대로 노출하면 Cursor를 노출하는 것과 같은 락 위험이 재발한다) 락 문제를 Table 경계에서 완전히 격리한다.
 
