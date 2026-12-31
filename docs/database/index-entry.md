@@ -2,7 +2,8 @@
 
 목표: "보조 인덱스 키를 어떻게 만들고, 값에 무엇을 넣고, 키/값에서 PK를 어떻게 꺼내고, UNIQUE를 어떻게 검사하나"를 **한 곳**에 모은다. **동작은 바꾸지 않는다.** 바로 다음 #125가 이 한 곳만 고치면 되도록 경계를 잡는 것이 핵심이다.
 
-- 기준 코드: `e874e14` (main, #140 머지 직후). 아래 "지금" 설명은 모두 이 커밋 기준이고 위치는 함수 이름으로 적는다.
+- **상태: 구현 완료 (2026-12-31).** 8절의 작업을 모두 마쳤다. 1절은 리팩토링 **전** 모습이고, 2절 이후가 지금 구조다.
+- 기준 코드: `e874e14` (main, #140 머지 직후). 1절의 "지금" 설명은 이 커밋 기준이고 위치는 함수 이름으로 적는다.
 - 관련: #125(non-unique 보조 인덱스 키 충돌), #124(`updateRow` 정리), 상위 #114.
 - WAL·행 잠금은 없다. 쓰기 도중 실패로 생기는 불일치는 이 문서의 범위가 아니다(버그가 아니라 한계).
 
@@ -89,7 +90,7 @@ class SecondaryIndex(val layout: SecondaryIndexLayout, private val btree: BTree)
 ```
 
 설계 판단:
-- **`primaryKeyBytesOf`는 값이 아니라 바이트를 돌려준다.** 호출자(`extractData`)가 원하는 것은 primary B+tree 검색 키다. #125의 non-unique 키는 그 바이트를 키 뒤에 그대로 품게 되므로 꺼내기만 하면 된다. 값으로 돌려주면 키를 다시 값으로 풀어야 하는데, collation 있는 STRING은 풀 수 없다(`IndexColumn.collation` KDoc).
+- **`primaryKeyBytesOf`는 값이 아니라 바이트를 돌려준다.** 호출자(`Table.rowVia`)가 원하는 것은 primary B+tree 검색 키다. #125의 non-unique 키는 그 바이트를 키 뒤에 그대로 품게 되므로 꺼내기만 하면 된다. 값으로 돌려주면 키를 다시 값으로 풀어야 하는데, collation 있는 STRING은 풀 수 없다(`IndexColumn.collation` KDoc).
 - **layout과 B+tree를 나눈 이유는 백필 하나다.** `createIndex`는 #126 원칙(검사 → 쓰기)대로 카탈로그 행·B+tree를 만들기 **전에** 항목을 만들고 검사한다. 그때는 `IndexHandle`도 `IndexRow`도 없으므로, layout은 이름·컬럼·직렬화기만으로 만들 수 있어야 한다.
 - **INSERT와 UPDATE의 UNIQUE 검사는 하나(`checkUnique`)로 합친다.** INSERT는 `before = null`인 변경 하나다. "키가 그대로면 건너뛰기"는 `before`가 있을 때만 적용되고, `claimedKeys`는 변경이 하나면 항상 통과하므로 INSERT 동작이 그대로다.
 - **백필 검사는 합치지 않는다.** NULL 규칙이 다르기 때문이다(1.2). #135는 동작을 바꾸지 않으므로 `entriesForBackfill`이 자기 규칙을 가진다. 통일은 #141에서 한다(9절 1번).
@@ -120,7 +121,7 @@ Table.updateWhere(...)
 Table.deleteRow(key)
   oldRow 읽기 → secondaries.forEach { it.delete(oldRow) } → primaryTree.delete
 
-Table.extractData(index, key, value)        // 보조 인덱스면
+Table.rowVia(index, key, value)             // 보조 인덱스면 (PK 경로는 rowOf(value))
   primaryTree.search(secondary.layout.primaryKeyBytesOf(IndexEntry(key, value))) ?: CORRUPTED_INDEX
   (selectByRange는 커서의 (key, value)를, selectByIndex는 검색한 키 바이트와 결과 값을 넘긴다)
 
@@ -194,14 +195,14 @@ DataBase.createIndex(..., isPrimary = false, ...)
 | W2 | DELETE: 저장된 행에서 만든 키로 `btree.delete(key)` | `TableTest` "a table with a row to delete", 특성 "deleteRow removes the row…" |
 | W3 | UPDATE, 키가 그대로: `btree.update(key, key, value)` (건너뛰지 않음) | `TableTest` "a table with a row whose secondary key stays the same after update" |
 | W4 | UPDATE, 키가 바뀜: `delete(옛 키)` 다음 `insert(새 키, 값)` | `TableTest` "a table with a row whose secondary key changes after update", 특성 "a changed unique key moves the entry…" |
-| W5 | PK 다시 읽기에서 primary에 없으면 `CORRUPTED_INDEX` (`Table.extractData`에 남는다) | `TableTest` "a prefix search whose secondary index points at a missing primary key" |
+| W5 | PK 다시 읽기에서 primary에 없으면 `CORRUPTED_INDEX` (`Table.rowVia`에 남는다) | `TableTest` "a prefix search whose secondary index points at a missing primary key" |
 
 ### 5. 테스트
 
 | 파일 | 종류 | 지금 |
 |---|---|---|
 | `src/test/kotlin/database/SecondaryIndexCharacterizationTest.kt` | 특성 테스트 19개 — 실제 `DataBase`로 INSERT/UPDATE/DELETE/백필 뒤 조회와 `23505` 뒤 상태 | **통과**. 리팩토링 뒤에도 고치지 않고 통과해야 한다 |
-| `src/test/kotlin/database/SecondaryIndexTest.kt` | 스텁 단위 테스트 — 함수별 기대 동작. 기대 바이트는 지금 `Table`/`createIndex`가 만드는 방식 그대로 | **`NotImplementedError`로 실패** |
+| `src/test/kotlin/database/SecondaryIndexTest.kt` | 단위 테스트 29개 — 함수별 기대 동작. 기대 바이트는 지금 `Table`/`createIndex`가 만드는 방식 그대로 | 통과 |
 | `TableTest`, `DataBaseTest`, `DuplicateKeyScanTest`, `DataBaseReopenTest`, `ExecutorErrorTest` | 이미 있는 테스트(4절 표에 이름) | 통과. 리팩토링 뒤에도 그대로 통과해야 한다 |
 
 - 특성 테스트는 UPDATE·DELETE에 쓰는 non-unique 키를 항상 한 행만 갖게 했다. 같은 키 두 행에서 UPDATE·DELETE를 하면 #125 버그가 나므로, 그 결과를 기대값으로 고정하지 않는다.
@@ -218,15 +219,15 @@ DataBase.createIndex(..., isPrimary = false, ...)
 - 쓰기 도중 실패(저장소 오류)나 다른 스레드의 끼어들기로 인한 불일치. WAL·행 잠금이 없다.
 - non-unique 인덱스의 같은 키 행끼리 UPDATE·DELETE가 다른 행의 항목을 건드린다 — #125.
 
-### 8. 작업 순서 (힌트 파일의 task와 같다)
+### 8. 작업 순서 (힌트 파일의 task와 같다) — 모두 끝남
 
 1. `uniqueViolation` 최상위 함수와 `SecondaryIndexLayout.uniqueViolation`.
 2. `SecondaryIndexLayout.entryOf`, `primaryKeyBytesOf`, `of`.
 3. `SecondaryIndexLayout.entriesForBackfill`.
 4. `SecondaryIndex` 쓰기(`insert`, `delete`, `replace`, `of`).
 5. `SecondaryIndex.checkUnique`.
-6. `Table` 연결: `insertRow`, `updateRow`, `updateWhere`, `deleteRow`, `extractData`; `checkUniqueness` 지우기.
-7. `DataBase.createIndex` 연결.
+6. `Table` 연결: `insertRow`, `updateRow`, `updateWhere`, `deleteRow`, `extractData`; `checkUniqueness` 지우기. `extractData`는 `rowOf`(PK 값 → 행)와 `rowVia`(인덱스의 key, value → 행)로 나눴고, `TableSnapshot.secondaries`를 `by lazy`로 뒀다.
+7. `DataBase.createIndex` 연결. 행 해석은 `DataBase.readAllRows`로 뺐다. `createIndex`를 PK용과 보조용으로 나누는 일은 #137로 넘겼다.
 8. 정리: 옛 KDoc(`Table` 클래스·`insertRow`·`updateRow`의 "valueSerializer" 설명) 옮기기, `./gradlew check`.
 
 ### 9. 정한 것 (2026-12-31)

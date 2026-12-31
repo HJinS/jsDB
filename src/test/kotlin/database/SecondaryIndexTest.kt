@@ -28,8 +28,7 @@ import util.EntityType
 import util.ErrorCode
 
 /**
- * #135 stub unit tests: what [SecondaryIndexLayout], [SecondaryIndex] and [uniqueViolation] must do. Every test here
- * fails with `NotImplementedError` until the stubs are filled in.
+ * #135 unit tests: what [SecondaryIndexLayout], [SecondaryIndex] and [uniqueViolation] must do, function by function.
  *
  * The expected bytes are built the way `Table` and `DataBase.createIndex` build them today, so passing these means
  * the new code writes exactly what the old code wrote. Behavior through a real database is pinned separately by

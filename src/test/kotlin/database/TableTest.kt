@@ -971,7 +971,7 @@ class TableTest :
 
             // col1 = 1 fixed (the prefix), col2 varies — and each hit resolves to a different
             // primary row, including a row whose nullable email column is actually null, so the
-            // whole extractData -> Row path is exercised with more than one hand-picked value.
+            // whole rowVia -> Row path is exercised with more than one hand-picked value.
             val hits =
                 listOf(
                     Triple(30L, 101L, "a@x.com"),
@@ -1350,7 +1350,7 @@ class TableTest :
                     secondaryKeySerializer.serialize(listOf(emailFor(id))) to
                         secondaryValueSerializer.serialize(listOf(id))
                 }
-            // Each secondary-index hit only carries the primary key as its value - extractData
+            // Each secondary-index hit only carries the primary key as its value - rowVia
             // takes a second hop through the primary index to resolve the full row, so every id
             // needs its own primaryBtree stub too (same two-step lookup as the composite-index
             // prefix search above).
@@ -1534,7 +1534,7 @@ class TableTest :
             primaryValueSerializer.serialize(listOf(id, "$id@x.com"))
 
         // deleteRow re-reads each row by primary key at delete time (and the secondary-index scan's
-        // extractData does the same lookup), so both go through this one stub.
+        // rowVia does the same lookup), so both go through this one stub.
         fun stubPrimaryLookup(primaryBtree: BTree, id: Long) {
             every {
                 primaryBtree.search(eqBytes(primaryKeySerializer.serialize(listOf(id))))

@@ -62,8 +62,8 @@ class SecondaryIndexLayout(
     )
 
     /**
-     * The primary-tree key bytes [entry] points at, ready for `primary.btree.search` - what `Table.extractData` does
-     * for a secondary hit today (decode the value, re-serialize it with the primary key serializer).
+     * The primary-tree key bytes [entry] points at, ready for `primary.btree.search` - what `Table.rowVia` needs for a
+     * secondary hit (decode the value, re-serialize it with the primary key serializer).
      *
      * Returns bytes, not values, on purpose: #125's non-unique key carries those bytes itself, and decoding a key back
      * to values is lossy for collated strings (see `schema.IndexColumn.collation`).

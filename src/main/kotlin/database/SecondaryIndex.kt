@@ -54,8 +54,8 @@ class SecondaryIndex(val layout: SecondaryIndexLayout, private val btree: BTree)
 
     /**
      * Rejects [changes] if any of them would give this (unique) index a key it already holds, or two of them the same
-     * new key. Does nothing when the index isn't unique. Reads the tree, writes nothing. Rules, exactly as
-     * `Table.insertRow` and `Table.checkUniqueness` apply them today:
+     * new key. Does nothing when the index isn't unique. Reads the tree, writes nothing. Rules (the same ones
+     * `Table.insertRow` and the old `Table.checkUniqueness` applied before #135):
      * - a change whose key bytes don't change (`before` != null) is skipped - the key still belongs to its own row
      * - otherwise the new key must not be in the tree, nor claimed by an earlier change in [changes]
      * - the tree is looked at as it is now, so a swap or shift of keys inside one batch is rejected too
